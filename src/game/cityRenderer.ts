@@ -21,6 +21,193 @@ import type {
 export const TILE_W = 86;
 export const TILE_H = 43;
 
+const SEPIA_INK = '#2B211B';
+let paperGrainPattern: CanvasPattern | null = null;
+let paperGrainAttempted = false;
+
+function getPaperGrainPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  if (paperGrainAttempted) return paperGrainPattern;
+  paperGrainAttempted = true;
+  if (typeof document === 'undefined') return null;
+  const off = document.createElement('canvas');
+  off.width = 128;
+  off.height = 128;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+  // Subtle woodblock paper tooth speckles & soft horizontal fiber lines
+  let seed = 4173;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 620; i++) {
+    const x = rand() * 128;
+    const y = rand() * 128;
+    const light = rand() > 0.5;
+    octx.fillStyle = light ? 'rgba(255, 248, 232, 0.065)' : 'rgba(62, 42, 26, 0.048)';
+    octx.fillRect(x, y, rand() > 0.85 ? 2 : 1, 1);
+  }
+  octx.strokeStyle = 'rgba(72, 48, 30, 0.028)';
+  octx.lineWidth = 1;
+  for (let y = 3; y < 128; y += 9) {
+    octx.beginPath();
+    octx.moveTo(0, y);
+    octx.lineTo(128, y + (rand() - 0.5) * 1.4);
+    octx.stroke();
+  }
+  paperGrainPattern = ctx.createPattern(off, 'repeat');
+  return paperGrainPattern;
+}
+
+function drawNauticalChartOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  nightFactor: number
+) {
+  ctx.save();
+  const lineAlpha = nightFactor > 0.5 ? 0.06 : 0.1;
+  ctx.strokeStyle =
+    nightFactor > 0.5 ? `rgba(210, 225, 245, ${lineAlpha})` : `rgba(250, 242, 220, ${lineAlpha})`;
+  ctx.lineWidth = 1;
+
+  // Faint cartographer rhumb lines radiating from lower-left compass anchor
+  const rx = Math.max(76, Math.min(130, width * 0.1));
+  const ry = height - Math.max(110, Math.min(150, height * 0.16));
+  const maxR = Math.hypot(width, height);
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI) / 8;
+    ctx.beginPath();
+    ctx.moveTo(rx + Math.cos(a) * 32, ry + Math.sin(a) * 32);
+    ctx.lineTo(rx + Math.cos(a) * maxR, ry + Math.sin(a) * maxR);
+    ctx.stroke();
+  }
+
+  // Etched miniature compass rose in lower-left sea margin (only when viewport permits)
+  if (width >= 520 && height >= 420) {
+    const roseAlpha = nightFactor > 0.5 ? 0.28 : 0.34;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.globalAlpha = roseAlpha;
+    ctx.strokeStyle = nightFactor > 0.5 ? '#E9D6A8' : '#FFF7E4';
+    ctx.fillStyle = nightFactor > 0.5 ? '#E9D6A8' : '#FFF7E4';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 23, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 4);
+      const len = i % 2 === 0 ? 25 : 16;
+      const hw = i % 2 === 0 ? 4.2 : 2.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -len);
+      ctx.lineTo(hw, 0);
+      ctx.lineTo(0, -3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, -len);
+      ctx.lineTo(-hw, 0);
+      ctx.lineTo(0, -3);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '700 9px "Fraunces", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', 0, -36);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawRiverBoat(
+  ctx: CanvasRenderingContext2D,
+  gx: number,
+  gy: number,
+  headingDx: number,
+  headingDy: number,
+  hullColor: string,
+  timeSec: number,
+  reduced: boolean
+) {
+  const pos = gridToWorld(gx, gy);
+  const bob = reduced ? 0 : Math.sin(timeSec * 3.1 + gx * 2) * 1.3;
+  const x = pos.x;
+  const y = pos.y + bob;
+  const angle = Math.atan2(headingDy, headingDx) * 0.22;
+
+  ctx.save();
+  ctx.translate(x, y);
+  // Subtle hatched water wake behind boat
+  ctx.strokeStyle = 'rgba(245, 252, 255, 0.58)';
+  ctx.lineWidth = 1.2;
+  ctx.lineCap = 'round';
+  const wakeDir = headingDx >= 0 ? -1 : 1;
+  ctx.beginPath();
+  ctx.moveTo(wakeDir * 9, 2);
+  ctx.lineTo(wakeDir * 19, 5);
+  ctx.moveTo(wakeDir * 8, 4);
+  ctx.lineTo(wakeDir * 16, 8);
+  ctx.stroke();
+
+  ctx.rotate(angle);
+  // Water shadow
+  ctx.fillStyle = 'rgba(18, 52, 74, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(0, 4.5, 11, 3.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Carved timber skiff hull
+  ctx.fillStyle = hullColor;
+  ctx.strokeStyle = SEPIA_INK;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(-11, 0);
+  ctx.quadraticCurveTo(0, 6.5, 12, -0.5);
+  ctx.lineTo(9, -3.5);
+  ctx.lineTo(-8, -3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Bench thwart & tiny oar
+  ctx.fillStyle = '#E6D4B8';
+  ctx.fillRect(-3.5, -2.2, 7, 2);
+  ctx.strokeStyle = '#6B442A';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(1, -1.5);
+  ctx.lineTo(wakeDir * 7, 4.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawWoodenSurveyPeg(ctx: CanvasRenderingContext2D, wx: number, wy: number) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(28, 32, 20, 0.26)';
+  ctx.beginPath();
+  ctx.ellipse(wx + 1.5, wy + 2, 4.5, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8C5B35';
+  ctx.strokeStyle = SEPIA_INK;
+  ctx.lineWidth = 1;
+  ctx.fillRect(wx - 2.2, wy - 9, 4.4, 10.5);
+  ctx.strokeRect(wx - 2.2, wy - 9, 4.4, 10.5);
+  ctx.fillStyle = '#D79B2D';
+  ctx.beginPath();
+  ctx.arc(wx, wy - 9.5, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 export interface CameraState {
   x: number; // world offset x (in CSS px at zoom 1)
   y: number; // world offset y
@@ -241,7 +428,12 @@ function pickNextRoadNeighbor(
 }
 
 function syncRoadEntities(roads: RoadTile[], roadSet: Set<string>, buildingCount: number) {
-  const sig = `${roads.length}:${buildingCount}`;
+  let coordHash = 0;
+  for (let i = 0; i < roads.length; i++) {
+    const r = roads[i];
+    coordHash = (coordHash * 31 + r.gx * 17 + r.gy * 13 + 7) | 0;
+  }
+  const sig = `${roads.length}:${coordHash}:${buildingCount}`;
   if (roads.length < 2) {
     vehiclePool.length = 0;
     peoplePool.length = 0;
@@ -359,18 +551,22 @@ function drawNaturalWaterTile(
   kind: 'river' | 'lake',
   timeSec: number,
   nightFactor: number,
-  reduced: boolean
+  reduced: boolean,
+  isWaterNeighbor?: (nx: number, ny: number) => boolean
 ) {
   const pos = gridToWorld(gx, gy);
   const cx = pos.x;
   const cy = pos.y + TILE_H / 2;
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
 
-  // Recessed rocky sandy embankment rim
-  drawDiamond(ctx, pos.x, pos.y, TILE_W + 2, TILE_H + 1);
-  ctx.fillStyle = '#A9926E';
-  ctx.fill();
+  const top = { x: cx, y: pos.y };
+  const right = { x: cx + hw, y: cy };
+  const bottom = { x: cx, y: pos.y + TILE_H };
+  const left = { x: cx - hw, y: cy };
 
-  drawDiamond(ctx, pos.x, pos.y + 1.5, TILE_W - 2, TILE_H - 1);
+  // Fill water seamlessly edge-to-edge so adjacent river/lake tiles form one continuous body
+  drawDiamond(ctx, pos.x, pos.y, TILE_W + 1.5, TILE_H + 1);
   const waterTop =
     nightFactor > 0.55
       ? kind === 'lake'
@@ -385,6 +581,41 @@ function drawNaturalWaterTile(
   wg.addColorStop(1, waterDeep);
   ctx.fillStyle = wg;
   ctx.fill();
+
+  // Draw sandy rocky embankments ONLY on edges bordering land (eliminates inner diamond seams)
+  if (isWaterNeighbor) {
+    ctx.save();
+    ctx.strokeStyle = nightFactor > 0.55 ? '#6B5D4A' : '#B59E78';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    if (!isWaterNeighbor(gx, gy - 1)) {
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y + 0.5);
+      ctx.lineTo(right.x, right.y + 0.5);
+      ctx.stroke();
+    }
+    if (!isWaterNeighbor(gx - 1, gy)) {
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y + 0.5);
+      ctx.lineTo(left.x, left.y + 0.5);
+      ctx.stroke();
+    }
+    if (!isWaterNeighbor(gx + 1, gy)) {
+      ctx.strokeStyle = nightFactor > 0.55 ? '#554A3A' : '#9B8562';
+      ctx.beginPath();
+      ctx.moveTo(right.x, right.y);
+      ctx.lineTo(bottom.x, bottom.y);
+      ctx.stroke();
+    }
+    if (!isWaterNeighbor(gx, gy + 1)) {
+      ctx.strokeStyle = nightFactor > 0.55 ? '#554A3A' : '#9B8562';
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(bottom.x, bottom.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Animated sparkling flow ripples & caustics
   const waveShift = reduced ? 0 : Math.sin(timeSec * 2.8 + gx * 1.4 + gy * 1.1) * 4;
@@ -1139,6 +1370,178 @@ function drawSeagull(
   ctx.restore();
 }
 
+function drawIslandMountain(
+  ctx: CanvasRenderingContext2D,
+  pN: { x: number; y: number },
+  pW: { x: number; y: number },
+  pE: { x: number; y: number },
+  timeSec: number,
+  nightFactor: number,
+  sunsetFactor: number,
+  reduced: boolean
+) {
+  // Position sculpted 3-peak alpine ridge snugly behind the island's northern crest
+  const baseL = { x: pN.x + (pW.x - pN.x) * 0.44, y: pN.y + (pW.y - pN.y) * 0.44 + 8 };
+  const baseR = { x: pN.x + (pE.x - pN.x) * 0.56, y: pN.y + (pE.y - pN.y) * 0.56 + 8 };
+
+  const rockLight =
+    nightFactor > 0.45
+      ? '#4D5C70'
+      : sunsetFactor > 0.25
+        ? '#A07C6D'
+        : '#8B9096';
+  const rockMid =
+    nightFactor > 0.45
+      ? '#38465A'
+      : sunsetFactor > 0.25
+        ? '#735754'
+        : '#69727D';
+  const rockShade =
+    nightFactor > 0.45
+      ? '#263245'
+      : sunsetFactor > 0.25
+        ? '#4E3B46'
+        : '#4A5463';
+  const snowLit =
+    nightFactor > 0.45
+      ? '#C8D9EC'
+      : sunsetFactor > 0.25
+        ? '#FFE4CF'
+        : '#F7FAFD';
+  const snowShade =
+    nightFactor > 0.45
+      ? '#8FA7C2'
+      : sunsetFactor > 0.25
+        ? '#D9B1B2'
+        : '#CFE0EE';
+
+  ctx.save();
+
+  // Helper to paint a faceted alpine peak with sunlit & shaded faces + jagged snow cap
+  const drawPeak = (
+    cx: number,
+    baseY: number,
+    halfW: number,
+    height: number,
+    snowRatio: number,
+    ridgeShift: number
+  ) => {
+    const peakX = cx + ridgeShift;
+    const peakY = baseY - height;
+
+    // Left sunlit granite face
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW, baseY);
+    ctx.lineTo(peakX, peakY);
+    ctx.lineTo(cx + halfW * 0.08, baseY);
+    ctx.closePath();
+    ctx.fillStyle = rockLight;
+    ctx.fill();
+
+    // Secondary rocky rib on left slope for sculptural volume
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW * 0.48, baseY);
+    ctx.lineTo(peakX - halfW * 0.14, peakY + height * 0.28);
+    ctx.lineTo(cx + halfW * 0.02, baseY);
+    ctx.closePath();
+    ctx.fillStyle = rockMid;
+    ctx.fill();
+
+    // Right shaded slate face
+    ctx.beginPath();
+    ctx.moveTo(peakX, peakY);
+    ctx.lineTo(cx + halfW, baseY);
+    ctx.lineTo(cx + halfW * 0.04, baseY);
+    ctx.closePath();
+    ctx.fillStyle = rockShade;
+    ctx.fill();
+
+    // Crisp jagged snow cap (lit left / shaded right)
+    const sY = peakY + height * snowRatio;
+    const sL = peakX - halfW * snowRatio * 0.92;
+    const sR = peakX + halfW * snowRatio * 0.92;
+    const sM = cx + halfW * 0.04 * snowRatio + ridgeShift * (1 - snowRatio);
+
+    ctx.beginPath();
+    ctx.moveTo(peakX, peakY);
+    ctx.lineTo(sL, sY + 6);
+    ctx.lineTo(sL + (sM - sL) * 0.35, sY - 4);
+    ctx.lineTo(sM - 6, sY + 11);
+    ctx.lineTo(sM + 4, sY + 2);
+    ctx.closePath();
+    ctx.fillStyle = snowLit;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(peakX, peakY);
+    ctx.lineTo(sM + 4, sY + 2);
+    ctx.lineTo(sM + (sR - sM) * 0.45, sY + 12);
+    ctx.lineTo(sR - 10, sY - 2);
+    ctx.lineTo(sR, sY + 7);
+    ctx.closePath();
+    ctx.fillStyle = snowShade;
+    ctx.fill();
+  };
+
+  // Flanking back peaks first
+  drawPeak(pN.x - 178, baseL.y + 38, 138, 148, 0.34, -10);
+  drawPeak(pN.x + 195, baseR.y + 42, 152, 166, 0.38, 14);
+  // Central majestic Harborleaf Peak
+  drawPeak(pN.x + 4, pN.y + 24, 196, 224, 0.4, -8);
+
+  // Subtle mountain spring ribbon descending from central snowline
+  const streamGrad = ctx.createLinearGradient(pN.x - 6, pN.y - 98, pN.x + 12, pN.y + 18);
+  streamGrad.addColorStop(0, 'rgba(218, 246, 255, 0.78)');
+  streamGrad.addColorStop(1, 'rgba(78, 182, 224, 0.55)');
+  ctx.strokeStyle = streamGrad;
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pN.x - 14, pN.y - 96);
+  ctx.quadraticCurveTo(pN.x - 2, pN.y - 52, pN.x - 18, pN.y - 16);
+  ctx.quadraticCurveTo(pN.x - 10, pN.y + 2, pN.x - 4, pN.y + 18);
+  ctx.stroke();
+
+  // Animated alpine cloud mist drifting gently across the mid-slopes
+  const mistDrift = reduced ? 0 : Math.sin(timeSec * 0.45) * 18;
+  ctx.fillStyle =
+    nightFactor > 0.45
+      ? 'rgba(170, 196, 224, 0.16)'
+      : 'rgba(255, 252, 246, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(pN.x - 110 + mistDrift, pN.y - 52, 68, 14, -0.05, 0, Math.PI * 2);
+  ctx.ellipse(pN.x + 92 - mistDrift * 0.8, pN.y - 68, 76, 15, 0.04, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pine foothill treeline anchoring mountain naturally into island grass
+  for (let i = 0; i < 16; i++) {
+    const t = i / 15;
+    const fx = pN.x - 230 + t * 470;
+    const arch = Math.sin(t * Math.PI);
+    const fy = pN.y + 92 - arch * 68 + Math.sin(i * 2.1) * 5;
+    const scale = 0.72 + (tileHash(i, 3, 21) * 0.42);
+    const topC = nightFactor > 0.45 ? '#2B5342' : '#3E7A45';
+    const botC = nightFactor > 0.45 ? '#1E3C31' : '#2C5934';
+    // Layered pine silhouette
+    ctx.fillStyle = botC;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 24 * scale);
+    ctx.lineTo(fx - 10 * scale, fy);
+    ctx.lineTo(fx + 10 * scale, fy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = topC;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 32 * scale);
+    ctx.lineTo(fx - 7.5 * scale, fy - 11 * scale);
+    ctx.lineTo(fx + 7.5 * scale, fy - 11 * scale);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 function drawWaterfall(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1300,6 +1703,10 @@ function drawIsoBox(
   const pS = { x: topX + hw - dw, y: topY + hh + dh - height };
   const pW = { x: topX - dw, y: topY + dh - height };
 
+  // Subtle carved woodblock sepia-ink default edge for tangible hand-inked volume
+  const inkStroke = stroke ?? 'rgba(43, 33, 27, 0.38)';
+  const lw = stroke ? 0.95 : 0.78;
+
   // Left face (W -> S)
   ctx.beginPath();
   ctx.moveTo(pW.x, pW.y);
@@ -1309,11 +1716,10 @@ function drawIsoBox(
   ctx.closePath();
   ctx.fillStyle = leftColor;
   ctx.fill();
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  }
+  ctx.strokeStyle = inkStroke;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
 
   // Right face (S -> E)
   ctx.beginPath();
@@ -1324,11 +1730,10 @@ function drawIsoBox(
   ctx.closePath();
   ctx.fillStyle = rightColor;
   ctx.fill();
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  }
+  ctx.strokeStyle = inkStroke;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
 
   // Top face
   ctx.beginPath();
@@ -1339,11 +1744,10 @@ function drawIsoBox(
   ctx.closePath();
   ctx.fillStyle = topColor;
   ctx.fill();
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  }
+  ctx.strokeStyle = inkStroke;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
 }
 
 function drawRoadTile(
@@ -1620,6 +2024,44 @@ function drawBuildingSprite(
   // Visual orientation transform so every 90° rotate step visibly turns the building
   const flipX = def.canRotate && (inst.rotation === 90 || inst.rotation === 270);
   const isRear = def.canRotate && (inst.rotation === 180 || inst.rotation === 270);
+
+  // Unflipped Tier 2/3 courtyard edging & lush perimeter hedges on producing buildings
+  if (def.coinPerMin > 0 && tier >= 2) {
+    drawFootprintDiamond(ctx, inst.gx, inst.gy, w, h);
+    ctx.strokeStyle = tier >= 3 ? '#D79B2D' : '#8F704B';
+    ctx.lineWidth = tier >= 3 ? 2.4 : 1.6;
+    ctx.stroke();
+    if (tier >= 3) {
+      drawFootprintDiamond(ctx, inst.gx + 0.06, inst.gy + 0.06, Math.max(0.2, w - 0.12), Math.max(0.2, h - 0.12));
+      ctx.fillStyle = 'rgba(232, 221, 198, 0.34)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 102, 68, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    // Corner courtyard garden hedges & blooming flower boxes
+    const pCornerN = gridToWorld(inst.gx + 0.14, inst.gy + 0.14);
+    const pCornerS = gridToWorld(inst.gx + w - 0.14, inst.gy + h - 0.14);
+    const bushSpots = [
+      { x: pCornerN.x - 14, y: pCornerN.y + 10 },
+      { x: pCornerS.x + 12, y: pCornerS.y - 10 },
+    ];
+    for (let bi = 0; bi < bushSpots.length; bi++) {
+      const bs = bushSpots[bi];
+      ctx.fillStyle = '#3C6E42';
+      ctx.strokeStyle = SEPIA_INK;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.ellipse(bs.x, bs.y, 5.8, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = tier >= 3 ? '#F5B83D' : '#F38DB0';
+      ctx.beginPath();
+      ctx.arc(bs.x - 1.5, bs.y - 1, 1.4, 0, Math.PI * 2);
+      ctx.arc(bs.x + 1.8, bs.y + 0.4, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   // Pre-draw unflipped ground pads for multi-tile/base footprints so they always match the grid diamond
   if (def.id === 'windmill') {
@@ -2194,7 +2636,21 @@ function drawBuildingSprite(
       glassGradL.addColorStop(1, nightFactor > 0.45 ? '#16283E' : '#255F8C');
       drawIsoBox(ctx, cx, cy - 30, 56, 48, towerH, '#88CEE8', '#4A96C7', '#2A638E', '#193D59');
 
-      // Diagonal specular glass reflection bands
+      // Clipped isometric glass sheen over left tower face
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx - 28, cy - 42);
+      ctx.lineTo(cx, cy - 30);
+      ctx.lineTo(cx, cy - 30 - towerH);
+      ctx.lineTo(cx - 28, cy - 42 - towerH);
+      ctx.closePath();
+      ctx.clip();
+      ctx.fillStyle = glassGradL;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(cx - 30, cy - 44 - towerH, 32, towerH + 18);
+      ctx.globalAlpha = 1;
+
+      // Diagonal specular glass reflection band
       ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.beginPath();
       ctx.moveTo(cx - 24, cy - 34);
@@ -2203,6 +2659,7 @@ function drawBuildingSprite(
       ctx.lineTo(cx - 24, cy - 34 - towerH);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
 
       // Horizontal glowing suite floors
       for (let f = 1; f <= 5; f++) {
@@ -2237,11 +2694,6 @@ function drawBuildingSprite(
       ctx.beginPath();
       ctx.arc(cx, crownY - 29, 2.5, 0, Math.PI * 2);
       ctx.fill();
-      // Keep gradient variable cleanly referenced for rich sheen
-      ctx.fillStyle = glassGradL;
-      ctx.globalAlpha = 0.25;
-      ctx.fillRect(cx - 20, crownY + 8, 8, towerH - 12);
-      ctx.globalAlpha = 1;
       break;
     }
 
@@ -2336,20 +2788,386 @@ function drawBuildingSprite(
       ctx.restore();
       break;
     }
+
+    case 'townhouse': {
+      // Narrow European 2-story gabled rowhouse with dormers & flower boxes
+      const th = 32 + tier * 5;
+      drawIsoBox(ctx, cx, cy - 10, 44, 40, th, '#F5F0E6', '#ECE6DA', '#D2C9B8', '#8C8478');
+      // Steep slate gable roof
+      drawIsoBox(ctx, cx, cy - 10 - th, 48, 44, 8, '#4D7596', '#3A5E7A', '#29445B', '#1C3042');
+      // Dormer peak & chimney
+      drawIsoBox(ctx, cx - 4, cy - 18 - th, 18, 16, 8, '#F5F0E6', '#ECE6DA', '#C8C0B2', '#8C8478');
+      ctx.fillStyle = '#3A5E7A';
+      ctx.fillRect(cx - 13, cy - 28 - th, 18, 4);
+      drawIsoBox(ctx, cx + 11, cy - 18 - th, 8, 8, 12, '#A8624D', '#8C4D3B', '#6B3A2C', '#4D281E');
+      // Tall sunlit/night-lit windows with terracotta flower boxes
+      ctx.fillStyle = nightFactor > 0.35 ? '#FFE590' : '#7BC1E0';
+      for (const wy of [-22, -34]) {
+        ctx.fillRect(cx - 12, cy + wy, 6, 8);
+        ctx.fillRect(cx + 5, cy + wy + 2, 6, 8);
+      }
+      ctx.fillStyle = '#539C4D';
+      ctx.fillRect(cx - 13, cy - 14, 8, 2.5);
+      ctx.fillRect(cx + 4, cy - 12, 8, 2.5);
+      // Warm painted front door
+      ctx.fillStyle = '#C94D3E';
+      ctx.fillRect(cx - 11, cy - 9, 6, 9);
+      break;
+    }
+
+    case 'beach_bungalow': {
+      // Elevated coastal veranda deck
+      drawIsoBox(ctx, cx, cy - 4, 54, 48, 5, '#D4B082', '#B89262', '#947249', '#6E5233');
+      // Breezy whitewashed cabin walls
+      const bh = 18 + tier * 3;
+      drawIsoBox(ctx, cx - 2, cy - 9, 40, 36, bh, '#FFFFFF', '#FBF5E6', '#DFD6C4', '#9B9280');
+      // Vibrant turquoise hipped roof
+      drawIsoBox(ctx, cx - 2, cy - 9 - bh, 48, 42, 7, '#3BB9CC', '#2296A8', '#17707F', '#104D58');
+      // Striped porch awning
+      ctx.fillStyle = '#E85D4A';
+      ctx.fillRect(cx - 18, cy - 12, 16, 4);
+      ctx.fillStyle = '#FFF9EE';
+      ctx.fillRect(cx - 14, cy - 12, 4, 4);
+      ctx.fillRect(cx - 6, cy - 12, 4, 4);
+      // Glowing veranda window
+      ctx.fillStyle = nightFactor > 0.35 ? '#FFE590' : '#8AD4E8';
+      ctx.fillRect(cx + 5, cy - 18, 9, 7);
+      // Corner potted palm
+      drawTree(ctx, cx + 19, cy - 4, 0.45, '#59B862', '#3A8744', sway * 0.7);
+      break;
+    }
+
+    case 'alpine_chalet': {
+      // Stone hearth foundation
+      drawIsoBox(ctx, cx, cy - 4, 50, 44, 6, '#A6A29B', '#87837C', '#69655E', '#4A4742');
+      // Warm honey-timber lodge core
+      const ch = 18 + tier * 3;
+      drawIsoBox(ctx, cx, cy - 10, 40, 36, ch, '#D6A36D', '#B88454', '#8F623A', '#5C3C22');
+      // Steep A-frame cedar gable roof dusted with crisp mountain snow
+      ctx.beginPath();
+      ctx.moveTo(cx - 26, cy - 10 - ch + 8);
+      ctx.lineTo(cx, cy - 34 - ch);
+      ctx.lineTo(cx + 26, cy - 10 - ch + 8);
+      ctx.lineTo(cx + 22, cy - 10 - ch + 14);
+      ctx.lineTo(cx, cy - 26 - ch);
+      ctx.lineTo(cx - 22, cy - 10 - ch + 14);
+      ctx.closePath();
+      ctx.fillStyle = '#69442E';
+      ctx.fill();
+      // Crisp snow trim along eaves & ridge
+      ctx.strokeStyle = nightFactor > 0.45 ? '#C4D9F0' : '#F8FBFF';
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 25, cy - 10 - ch + 7);
+      ctx.lineTo(cx, cy - 34 - ch);
+      ctx.lineTo(cx + 25, cy - 10 - ch + 7);
+      ctx.stroke();
+      // Glowing hearth windows & wooden balcony rail
+      ctx.fillStyle = nightFactor > 0.35 ? '#FFDF82' : '#85C4DC';
+      ctx.fillRect(cx - 12, cy - 20, 8, 7);
+      ctx.fillRect(cx + 4, cy - 19, 8, 7);
+      ctx.fillStyle = '#6E4528';
+      ctx.fillRect(cx - 14, cy - 13, 28, 2.5);
+      // Tiny stone chimney with soft woodsmoke
+      drawIsoBox(ctx, cx + 11, cy - 24 - ch, 8, 8, 10, '#A8A49C', '#87837C', '#68645E', '#4A4742');
+      if (!reducedMotion) {
+        for (let i = 0; i < 2; i++) {
+          const p = (timeSec * 0.55 + i * 0.5 + inst.gx * 0.2) % 1;
+          ctx.fillStyle = `rgba(242, 240, 235, ${(0.55 * (1 - p)).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(cx + 12 + p * 8, cy - 36 - ch - p * 22, 3 + p * 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+
+    case 'country_manor': {
+      // Manicured hedge border on courtyard
+      drawIsoBox(ctx, cx, cy - 4, 80, 44, 5, '#5EA34D', '#47823A', '#34612B', '#23421D');
+      // Half-timbered cream estate wings
+      const mh = 24 + tier * 4;
+      drawIsoBox(ctx, cx - 4, cy - 9, 68, 36, mh, '#FFFFFF', '#F5EFE2', '#DAD0BC', '#8E8474');
+      // Decorative dark Tudor timber beams
+      ctx.strokeStyle = '#5E422E';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx - 28, cy - 15);
+      ctx.lineTo(cx - 4, cy - 4);
+      ctx.moveTo(cx - 20, cy - 9 - mh);
+      ctx.lineTo(cx - 20, cy - 9);
+      ctx.moveTo(cx + 10, cy - 9 - mh);
+      ctx.lineTo(cx + 10, cy - 9);
+      ctx.stroke();
+      // Steep terracotta hip roof + front gable dormer
+      drawIsoBox(ctx, cx - 4, cy - 9 - mh, 74, 42, 9, '#B05742', '#8E4332', '#6B3023', '#4A2017');
+      drawIsoBox(ctx, cx - 12, cy - 18 - mh, 24, 20, 8, '#A64D39', '#823A2A', '#61291D', '#451C14');
+      // Tall brick chimney
+      drawIsoBox(ctx, cx + 18, cy - 16 - mh, 9, 9, 16, '#A65442', '#874233', '#663126', '#472119');
+      // Warm arched manor windows
+      ctx.fillStyle = nightFactor > 0.35 ? '#FFE590' : '#85C3DE';
+      for (const ox of [-22, -6, 10]) {
+        ctx.fillRect(cx + ox, cy - 22, 7, 10);
+      }
+      break;
+    }
+
+    case 'lumber_mill': {
+      // Dirt sawdust workyard slab
+      drawIsoBox(ctx, cx, cy - 2, 82, 46, 4, '#C8B088', '#AB926C', '#877252', '#63523A');
+      // Stacked pine log pile on left yard
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3 - r; c++) {
+          ctx.fillStyle = '#7C512E';
+          ctx.beginPath();
+          ctx.ellipse(cx - 24 + c * 6.5 + r * 3.2, cy - 2 - r * 5.2, 3.2, 3.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#D9B17C';
+          ctx.beginPath();
+          ctx.arc(cx - 24 + c * 6.5 + r * 3.2, cy - 2 - r * 5.2, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Open-sided cedar sawmill shed
+      const lh = 20 + tier * 3;
+      drawIsoBox(ctx, cx + 10, cy - 6, 52, 34, lh, '#D9A770', '#C7925B', '#9E6E3E', '#6B4928');
+      drawIsoBox(ctx, cx + 10, cy - 6 - lh, 58, 38, 6, '#875D3C', '#6B4930', '#4F3421', '#382416');
+      // Animated spinning steel sawblade vent accent on front gable
+      ctx.save();
+      ctx.translate(cx - 6, cy - 10);
+      ctx.rotate(reducedMotion ? 0 : timeSec * 4.2);
+      ctx.fillStyle = '#DCE4EC';
+      ctx.strokeStyle = '#586470';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4A5561';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'textile_mill': {
+      // Cobble loading yard
+      drawIsoBox(ctx, cx, cy - 2, 82, 46, 4, '#C4BCB0', '#A39C91', '#827B72', '#5C5750');
+      // Victorian cream-and-brick weaving hall
+      const tmh = 26 + tier * 4;
+      drawIsoBox(ctx, cx, cy - 6, 70, 36, tmh, '#F2EADF', '#EDE4D3', '#D1C5B0', '#8A8070');
+      // Slate industrial roof with twin skylight ridges
+      drawIsoBox(ctx, cx, cy - 6 - tmh, 74, 40, 7, '#556B82', '#3E5368', '#2B3B4B', '#1C2833');
+      ctx.fillStyle = 'rgba(186, 232, 250, 0.72)';
+      ctx.fillRect(cx - 18, cy - 14 - tmh, 16, 4);
+      ctx.fillRect(cx + 4, cy - 14 - tmh, 16, 4);
+      // Tall arched factory windows glowing warm at dusk/night
+      ctx.fillStyle = nightFactor > 0.35 ? '#FFE590' : '#7CB4CF';
+      for (const ox of [-22, -8, 6, 20]) {
+        ctx.beginPath();
+        ctx.roundRect(cx + ox, cy - 22, 7.5, 11, [3.5, 3.5, 0, 0]);
+        ctx.fill();
+      }
+      // Small spinning side wheel / turbine
+      ctx.save();
+      ctx.translate(cx - 30, cy - 8);
+      ctx.rotate(reducedMotion ? 0 : timeSec * 1.8);
+      ctx.strokeStyle = '#6B4930';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.moveTo(-7, 0);
+      ctx.lineTo(7, 0);
+      ctx.moveTo(0, -7);
+      ctx.lineTo(0, 7);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'brick_factory': {
+      // Concrete factory pad
+      drawIsoBox(ctx, cx, cy - 4, 88, 72, 5, '#B5B8BC', '#94999E', '#74797F', '#4F545A');
+      // Red-brick industrial main hall
+      const bfh = 26 + tier * 4;
+      drawIsoBox(ctx, cx - 6, cy - 10, 62, 52, bfh, '#CC6B52', '#B85A44', '#8F4231', '#5E291E');
+      // Sawtooth skylight roof bays
+      for (let i = 0; i < 2; i++) {
+        drawIsoBox(
+          ctx,
+          cx - 12 + i * 18,
+          cy - 12 - bfh,
+          24,
+          44,
+          9,
+          '#697582',
+          '#4E5863',
+          '#373F47',
+          '#23282E'
+        );
+      }
+      // Tall brick smokestack + animated gentle steam/smoke puffs
+      const stackX = cx + 22;
+      const stackBaseY = cy - 14;
+      const stackH = 54 + tier * 6;
+      drawIsoBox(ctx, stackX, stackBaseY, 13, 13, stackH, '#5C3A32', '#9E4B3A', '#733528', '#4A2018');
+      ctx.fillStyle = '#3B302E';
+      ctx.fillRect(stackX - 6, stackBaseY - stackH - 3, 12, 3);
+      if (!reducedMotion) {
+        for (let i = 0; i < 3; i++) {
+          const p = (timeSec * 0.48 + i * 0.33 + inst.gx * 0.1) % 1;
+          ctx.fillStyle = `rgba(225, 224, 220, ${(0.58 * (1 - p)).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(stackX + p * 16, stackBaseY - stackH - 6 - p * 30, 4.5 + p * 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Terracotta brick pallets stacked in yard
+      drawIsoBox(ctx, cx + 12, cy + 10, 14, 10, 6, '#D97254', '#B85339', '#8A3C28', '#5C2619');
+      // Glowing kiln doorway
+      ctx.fillStyle = '#FF9C38';
+      ctx.fillRect(cx - 22, cy - 14, 12, 10);
+      break;
+    }
+
+    case 'steel_foundry': {
+      // Heavy steel apron pad
+      drawIsoBox(ctx, cx, cy - 4, 92, 76, 5, '#8A929A', '#6D757D', '#525960', '#383E45');
+      // Main dark-iron foundry hall
+      const sfh = 30 + tier * 5;
+      drawIsoBox(ctx, cx - 4, cy - 10, 68, 56, sfh, '#6E7A87', '#5E6873', '#444C55', '#2A3036');
+      drawIsoBox(ctx, cx - 4, cy - 10 - sfh, 72, 60, 8, '#46505C', '#363E47', '#262C33', '#181C21');
+      // Glowing amber molten forge bay
+      const forgeGlow = reducedMotion ? 1 : 0.8 + Math.sin(timeSec * 5.2) * 0.2;
+      ctx.fillStyle = `rgba(255, 146, 46, ${forgeGlow.toFixed(2)})`;
+      ctx.fillRect(cx - 22, cy - 14, 16, 12);
+      ctx.fillStyle = '#FFE082';
+      ctx.fillRect(cx - 19, cy - 10, 10, 7);
+      // Twin tall steel-banded smokestacks with gentle plumes
+      for (const sx of [cx + 16, cx + 28]) {
+        const sH = 60 + tier * 6;
+        drawIsoBox(ctx, sx, cy - 18, 11, 11, sH, '#3E454D', '#6C737A', '#4D5359', '#2E3338');
+        ctx.fillStyle = '#D96B43';
+        ctx.fillRect(sx - 5.5, cy - 18 - sH + 8, 11, 3.5);
+        if (!reducedMotion) {
+          for (let i = 0; i < 2; i++) {
+            const p = (timeSec * 0.52 + i * 0.5 + sx * 0.01) % 1;
+            ctx.fillStyle = `rgba(222, 224, 228, ${(0.52 * (1 - p)).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(sx + p * 18, cy - 22 - sH - p * 32, 4.5 + p * 7.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      // Yellow steel yard crane arm
+      ctx.strokeStyle = '#EAB308';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 32, cy + 12);
+      ctx.lineTo(cx - 32, cy - 30);
+      ctx.lineTo(cx - 4, cy - 42);
+      ctx.stroke();
+      ctx.strokeStyle = '#363E47';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6, cy - 41);
+      ctx.lineTo(cx - 6, cy - 26);
+      ctx.stroke();
+      break;
+    }
+  }
+
+  // Distinct Tier 2 & Tier 3 architectural additions: side wing annex, warm awning, lanterns & brass finial
+  if (def.coinPerMin > 0 && tier >= 2) {
+    // Tier 2 side timber garden annex wing & striped porch awning
+    const annexX = cx + (w >= 2 ? 26 : 16);
+    const annexY = cy + (w >= 2 ? 2 : -1);
+    drawIsoBox(ctx, annexX, annexY, 15, 13, 10, '#F5EADB', '#EAE0CE', '#D2C3AA', SEPIA_INK);
+    // Warm sloped annex roof
+    ctx.beginPath();
+    ctx.moveTo(annexX - 8, annexY - 10);
+    ctx.lineTo(annexX, annexY - 16);
+    ctx.lineTo(annexX + 9, annexY - 11);
+    ctx.lineTo(annexX + 2, annexY - 5);
+    ctx.closePath();
+    ctx.fillStyle = def.roofColor;
+    ctx.fill();
+    ctx.strokeStyle = SEPIA_INK;
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    // Side window box blossoms
+    ctx.fillStyle = '#FFE59A';
+    ctx.fillRect(annexX - 4, annexY - 5, 3.2, 3.2);
+    ctx.fillStyle = '#4B8249';
+    ctx.fillRect(annexX - 5, annexY - 1.8, 5.2, 2);
+    ctx.fillStyle = '#E86A8C';
+    ctx.fillRect(annexX - 4.2, annexY - 2.3, 1.5, 1.5);
+    ctx.fillRect(annexX - 1.4, annexY - 2.3, 1.5, 1.5);
+  }
+
+  if (def.coinPerMin > 0 && tier >= 3) {
+    // Tier 3 warm glowing doorway lanterns
+    const lanternPts = [
+      { x: cx - 10, y: cy + 8 },
+      { x: cx + 10, y: cy + 8 },
+    ];
+    for (const lp of lanternPts) {
+      if (nightFactor > 0.25) {
+        const lg = ctx.createRadialGradient(lp.x, lp.y, 1, lp.x, lp.y, 13);
+        lg.addColorStop(0, `rgba(255, 224, 128, ${(0.55 + nightFactor * 0.35).toFixed(2)})`);
+        lg.addColorStop(1, 'rgba(255, 200, 90, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(lp.x, lp.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#3C2D22';
+      ctx.fillRect(lp.x - 0.8, lp.y - 3, 1.6, 8);
+      ctx.fillStyle = '#FFE17A';
+      ctx.strokeStyle = '#7A4C00';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y - 3.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Tier 3 gilded brass roof finial crest
+    const finialX = cx;
+    const finialY = top.y - (h >= 2 || w >= 2 ? 36 : 26);
+    ctx.strokeStyle = '#7A4C00';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(finialX, finialY + 8);
+    ctx.lineTo(finialX, finialY - 2);
+    ctx.stroke();
+    ctx.fillStyle = '#F5C451';
+    ctx.strokeStyle = '#6E460A';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(finialX, finialY - 3, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
 
   // Upgrade star pips above upgraded buildings (tier 2+)
   if (tier >= 2) {
     for (let i = 0; i < tier - 1; i++) {
-      const sx = cx + (i - (tier - 2) / 2) * 10;
-      const sy = top.y - 38;
-      ctx.fillStyle = '#F5B83D';
-      ctx.strokeStyle = '#7A4C00';
-      ctx.lineWidth = 1;
+      const sx = cx + (i - (tier - 2) / 2) * 11;
+      const sy = top.y - 42;
+      ctx.fillStyle = '#F5C451';
+      ctx.strokeStyle = '#5E3D0B';
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#FFF7D6';
+      ctx.beginPath();
+      ctx.arc(sx - 1, sy - 1, 1.1, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -2457,18 +3275,48 @@ export function renderCityCanvas(
   }
   ctx.restore();
 
+  // Printed nautical chart rhumb lines & subtle compass rose in lower-left sea margin
+  if (!input.isTitleBackdrop) {
+    drawNauticalChartOverlay(ctx, width, height, lighting.nightFactor);
+  }
+
   // Apply camera transform
   ctx.save();
   ctx.translate(width / 2, height / 2);
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(camera.x, camera.y - (GRID_SIZE * TILE_H) / 2);
 
-  // 2) Island deep ambient drop shadow, foam rings & sculpted rocky cliffs
-  const cliffDepth = 52;
+  // 1.8) Sculpted snow-capped Alpine Mountain Range rising behind the northern island crest
   const pN = gridToWorld(0, 0);
   const pE = gridToWorld(GRID_SIZE, 0);
   const pS = gridToWorld(GRID_SIZE, GRID_SIZE);
   const pW = gridToWorld(0, GRID_SIZE);
+
+  drawIslandMountain(
+    ctx,
+    pN,
+    pW,
+    pE,
+    timeSec,
+    lighting.nightFactor,
+    lighting.sunsetFactor,
+    reduced
+  );
+
+  // Soaring alpine birds circling gracefully around Harborleaf Peak
+  if (!reduced) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const ang = timeSec * (0.28 + i * 0.06) + i * 2.1;
+      const bx = pN.x + Math.cos(ang) * (115 + i * 38);
+      const by = pN.y - 135 - i * 24 + Math.sin(ang * 1.4) * 18;
+      drawSeagull(ctx, bx, by, timeSec * 4.4 + i * 1.8, 0.56 + (i % 2) * 0.16);
+    }
+    ctx.restore();
+  }
+
+  // 2) Island deep ambient drop shadow, foam rings & sculpted rocky cliffs
+  const cliffDepth = 56;
 
   // Deep ocean shadow beneath island landmass
   ctx.beginPath();
@@ -2529,9 +3377,9 @@ export function renderCityCanvas(
   ctx.fill();
 
   // Faceted rock bevels along both cliffs
-  for (let i = 0; i < 9; i++) {
-    const t0 = i / 9;
-    const t1 = (i + 1) / 9;
+  for (let i = 0; i < 12; i++) {
+    const t0 = i / 12;
+    const t1 = (i + 1) / 12;
     // Left rock ridges
     const lx0 = pW.x + (pS.x - pW.x) * t0;
     const ly0 = pW.y + (pS.y - pW.y) * t0;
@@ -2588,23 +3436,21 @@ export function renderCityCanvas(
   ctx.lineTo(pE.x, pE.y + cliffDepth);
   ctx.stroke();
 
-  // Twin cascading waterfalls with splash mist
-  const wf1X = pW.x + (pS.x - pW.x) * 0.42;
-  const wf1Y = pW.y + (pS.y - pW.y) * 0.42;
-  drawWaterfall(ctx, wf1X, wf1Y, 22, cliffDepth, timeSec, reduced);
+  // Twin cascading waterfalls pixel-locked to river (1,15) and Crystal Lake (15,7) mouths
+  const wf1 = gridToWorld(1.5, GRID_SIZE);
+  drawWaterfall(ctx, wf1.x, wf1.y, 24, cliffDepth, timeSec, reduced);
 
-  const wf2X = pS.x + (pE.x - pS.x) * 0.66;
-  const wf2Y = pS.y + (pE.y - pS.y) * 0.66;
-  drawWaterfall(ctx, wf2X, wf2Y, 16, cliffDepth, timeSec + 1.8, reduced);
+  const wf2 = gridToWorld(GRID_SIZE, 7.5);
+  drawWaterfall(ctx, wf2.x, wf2.y, 22, cliffDepth, timeSec + 1.8, reduced);
 
-  // Orbiting wooden sailboat gently cruising along the outer coast
+  // Orbiting wooden sailboat gently cruising along the outer 16x16 coast
   if (!reduced) {
-    const sailPhase = (timeSec * 0.085) % 1;
+    const sailPhase = (timeSec * 0.075) % 1;
     const angle = sailPhase * Math.PI * 2;
-    const sx = Math.cos(angle) * 560;
-    const sy = 250 + Math.sin(angle) * 240;
+    const sx = Math.cos(angle) * 740;
+    const sy = 310 + Math.sin(angle) * 320;
     const dir = -Math.sin(angle) >= 0 ? 1 : -1;
-    if (sy > 150) {
+    if (sy > 210) {
       drawSailboat(ctx, sx, sy, dir, timeSec, lighting.nightFactor);
     }
   }
@@ -2674,42 +3520,85 @@ export function renderCityCanvas(
     }
   }
 
-  // 4) Locked parcel dashed fences & star cost badges
+  // 4) Locked parcel stitched fences, wooden survey pegs & vellum star cost tags
   for (const parcel of LAND_PARCELS) {
     if (state.unlockedParcels.includes(parcel.id)) continue;
     const w = parcel.x1 - parcel.x0 + 1;
     const h = parcel.y1 - parcel.y0 + 1;
     drawFootprintDiamond(ctx, parcel.x0, parcel.y0, w, h);
-    ctx.fillStyle = 'rgba(24, 52, 34, 0.16)';
+    ctx.fillStyle = 'rgba(32, 46, 30, 0.16)';
     ctx.fill();
     ctx.save();
-    ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = 'rgba(251, 247, 238, 0.55)';
+    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = 'rgba(246, 236, 218, 0.72)';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
 
+    // Wooden corner survey pegs anchoring plot corners
+    const corners = [
+      gridToWorld(parcel.x0, parcel.y0),
+      gridToWorld(parcel.x1 + 1, parcel.y0),
+      gridToWorld(parcel.x1 + 1, parcel.y1 + 1),
+      gridToWorld(parcel.x0, parcel.y1 + 1),
+    ];
+    for (const c of corners) {
+      drawWoodenSurveyPeg(ctx, c.x, c.y);
+    }
+
     if (!input.isTitleBackdrop) {
       const center = gridToWorld(parcel.x0 + w / 2, parcel.y0 + h / 2);
-      ctx.fillStyle = 'rgba(31, 42, 54, 0.78)';
+      ctx.save();
+      ctx.fillStyle = '#F6ECDA';
+      ctx.strokeStyle = '#6D5236';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(center.x - 28, center.y - 13, 56, 26, 13);
+      ctx.roundRect(center.x - 30, center.y - 13, 60, 26, 8);
       ctx.fill();
-      ctx.strokeStyle = '#F5B83D';
-      ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.fillStyle = '#FFE082';
-      ctx.font = '700 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      // Dashed stitched inset inside tag
+      ctx.setLineDash([3, 2.5]);
+      ctx.strokeStyle = 'rgba(154, 125, 91, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(center.x - 27, center.y - 10, 54, 20, 6);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#8F6314';
+      ctx.font = '700 12.5px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`★ ${parcel.starCost}`, center.x, center.y + 0.5);
+      ctx.restore();
     }
   }
 
   // 4.5) Built-in scenic Natural River & Crystal Lake feeding both cliff waterfalls
+  const riverTileSet = new Set(
+    state.buildings.filter((b) => b.defId === 'river_tile').map((b) => `${b.gx},${b.gy}`)
+  );
+  const isWaterNeighbor = (nx: number, ny: number) =>
+    isNaturalWaterCell(nx, ny) || riverTileSet.has(`${nx},${ny}`);
+
   for (const wc of NATURAL_WATER_CELLS) {
-    drawNaturalWaterTile(ctx, wc.x, wc.y, wc.kind, timeSec, lighting.nightFactor, reduced);
+    drawNaturalWaterTile(
+      ctx,
+      wc.x,
+      wc.y,
+      wc.kind,
+      timeSec,
+      lighting.nightFactor,
+      reduced,
+      isWaterNeighbor
+    );
   }
+  // Living wooden skiffs drifting gently along Crystal Lake and the west brook
+  const lakeT = reduced ? 0.5 : (Math.sin(timeSec * 0.24) + 1) * 0.5;
+  const lakeDir = Math.cos(timeSec * 0.24) >= 0 ? 1 : -1;
+  drawRiverBoat(ctx, 10.2 + lakeT * 3.8, 7.52, lakeDir, 0, '#9E5A38', timeSec, reduced);
+  const brookT = reduced ? 0.4 : (Math.sin(timeSec * 0.21 + 1.4) + 1) * 0.5;
+  const brookDir = Math.cos(timeSec * 0.21 + 1.4) >= 0 ? 1 : -1;
+  drawRiverBoat(ctx, 1.5, 9.4 + brookT * 4.2, brookDir * 0.2, brookDir, '#4B7B8C', timeSec + 2, reduced);
   // Tiny shimmer indicator for hovered water tiles
   if (
     !input.isTitleBackdrop &&
@@ -2807,34 +3696,102 @@ export function renderCityCanvas(
     ctx.restore();
   }
 
-  // Draw vehicles and pedestrians smoothly navigating the road network
-  for (const v of vehiclePool) {
-    drawVehicleSprite(ctx, v, lighting.nightFactor);
-  }
-  for (const p of peoplePool) {
-    drawTownPerson(ctx, p, timeSec, festivalActive, reduced);
-  }
+  // Draw animals beneath taller foreground buildings, and depth-sort vehicles, townsfolk & buildings together
   drawAnimals(ctx, state, timeSec, reduced);
 
+  type DepthItem =
+    | { depth: number; order: number; kind: 'vehicle'; v: RoadVehicle }
+    | { depth: number; order: number; kind: 'person'; p: TownPerson }
+    | { depth: number; order: number; kind: 'building'; inst: BuildingInstance };
+
+  const depthQueue: DepthItem[] = [];
+  for (const v of vehiclePool) {
+    depthQueue.push({ depth: v.gx + v.gy + 0.15, order: 0, kind: 'vehicle', v });
+  }
+  for (const p of peoplePool) {
+    depthQueue.push({ depth: p.gx + p.gy + 0.15, order: 1, kind: 'person', p });
+  }
   for (const inst of sortedBuildings) {
-    const isSelected = inst.instanceId === selectedBuildingId && !input.isTitleBackdrop;
-    if (isSelected) {
-      const def = BUILDING_MAP[inst.defId];
-      if (def) {
-        const { w, h } = getRotatedFootprint(def, inst.rotation);
-        const pulse = reduced ? 1 : 0.72 + Math.sin(timeSec * 5) * 0.28;
-        drawFootprintDiamond(ctx, inst.gx, inst.gy, w, h);
-        ctx.fillStyle = `rgba(255, 244, 196, ${(0.24 * pulse).toFixed(3)})`;
-        ctx.fill();
-        ctx.strokeStyle = '#F5B83D';
-        ctx.lineWidth = 3.2;
-        ctx.stroke();
-        if (def.canRotate) {
-          drawFacingArrow(ctx, inst.gx, inst.gy, w, h, inst.rotation, '#F5B83D');
+    const def = BUILDING_MAP[inst.defId];
+    const fp = def ? getRotatedFootprint(def, inst.rotation) : { w: 1, h: 1 };
+    // Sort buildings using their front-most footprint anchor so streets in front render cleanly on top
+    const isFlat =
+      def?.id === 'pond' ||
+      def?.id === 'river_tile' ||
+      def?.id === 'flower_bed' ||
+      def?.id === 'fountain_plaza';
+    const anchor = isFlat ? inst.gx + inst.gy - 2 : inst.gx + fp.w - 1 + (inst.gy + fp.h - 1);
+    depthQueue.push({ depth: anchor + 0.35, order: 2, kind: 'building', inst });
+  }
+  depthQueue.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.order - b.order));
+
+  for (const item of depthQueue) {
+    if (item.kind === 'vehicle') {
+      drawVehicleSprite(ctx, item.v, lighting.nightFactor);
+    } else if (item.kind === 'person') {
+      drawTownPerson(ctx, item.p, timeSec, festivalActive, reduced);
+    } else {
+      const inst = item.inst;
+      const isSelected = inst.instanceId === selectedBuildingId && !input.isTitleBackdrop;
+      if (isSelected) {
+        const def = BUILDING_MAP[inst.defId];
+        if (def) {
+          const { w, h } = getRotatedFootprint(def, inst.rotation);
+          const pulse = reduced ? 1 : 0.72 + Math.sin(timeSec * 5) * 0.28;
+          drawFootprintDiamond(ctx, inst.gx, inst.gy, w, h);
+          ctx.fillStyle = `rgba(255, 244, 196, ${(0.24 * pulse).toFixed(3)})`;
+          ctx.fill();
+          ctx.strokeStyle = '#F5B83D';
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
+          if (def.canRotate) {
+            drawFacingArrow(ctx, inst.gx, inst.gy, w, h, inst.rotation, '#F5B83D');
+          }
+        }
+      }
+      drawBuildingSprite(ctx, inst, timeSec, lighting.nightFactor, reduced);
+
+      // Placement / Upgrade dust-puff & golden drafting shimmer ring keyed off inst.placedAt
+      if (!reduced && inst.placedAt) {
+        const ageMs = Date.now() - inst.placedAt;
+        if (ageMs >= 0 && ageMs < 680) {
+          const p = ageMs / 680;
+          const def = BUILDING_MAP[inst.defId];
+          if (def) {
+            const { w, h } = getRotatedFootprint(def, inst.rotation);
+            const cTop = gridToWorld(inst.gx, inst.gy);
+            const cBot = gridToWorld(inst.gx + w, inst.gy + h);
+            const px = (cTop.x + cBot.x) / 2;
+            const py = (cTop.y + cBot.y) / 2 + 4;
+            const r = (w * TILE_W * 0.34) + p * 30;
+            const alpha = Math.max(0, (1 - p) * (1 - p));
+            ctx.save();
+            ctx.strokeStyle =
+              inst.level >= 2
+                ? `rgba(245, 196, 81, ${(alpha * 0.92).toFixed(3)})`
+                : `rgba(246, 236, 218, ${(alpha * 0.85).toFixed(3)})`;
+            ctx.lineWidth = inst.level >= 2 ? 3.2 * (1 - p * 0.5) : 4 * (1 - p * 0.5);
+            ctx.beginPath();
+            ctx.ellipse(px, py, r, r * 0.48, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            // Subtle upward sparkle puffs on upgrade/placement
+            for (let k = 0; k < 6; k++) {
+              const ang = (k * Math.PI) / 3 + p * 0.8;
+              const sx = px + Math.cos(ang) * (r * 0.82);
+              const sy = py + Math.sin(ang) * (r * 0.36) - p * 18;
+              ctx.fillStyle =
+                inst.level >= 2
+                  ? `rgba(255, 224, 128, ${alpha.toFixed(3)})`
+                  : `rgba(255, 248, 232, ${(alpha * 0.85).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, 2.2 + (1 - p) * 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
         }
       }
     }
-    drawBuildingSprite(ctx, inst, timeSec, lighting.nightFactor, reduced);
   }
 
   // Overhead festival fairy lights & bunting garlands strung across roads
@@ -2858,14 +3815,18 @@ export function renderCityCanvas(
         previewRot,
         input.movingBuildingId ?? undefined
       );
+      // Architectural blueprint dashed placement preview
       drawFootprintDiamond(ctx, hoverCell.x, hoverCell.y, w, h);
       ctx.fillStyle = check.valid
-        ? 'rgba(16, 185, 129, 0.35)'
-        : 'rgba(232, 93, 74, 0.38)';
+        ? 'rgba(44, 138, 98, 0.32)'
+        : 'rgba(190, 66, 53, 0.36)';
       ctx.fill();
-      ctx.strokeStyle = check.valid ? '#059669' : '#DC2626';
+      ctx.save();
+      ctx.setLineDash([7, 4]);
+      ctx.strokeStyle = check.valid ? '#1F6B4A' : '#872A21';
       ctx.lineWidth = 3;
       ctx.stroke();
+      ctx.restore();
       if (def.canRotate) {
         drawFacingArrow(
           ctx,
@@ -2874,7 +3835,7 @@ export function renderCityCanvas(
           w,
           h,
           previewRot,
-          check.valid ? '#10b981' : '#e85d4a'
+          check.valid ? '#2C8A62' : '#BE4235'
         );
       }
 
@@ -2911,20 +3872,27 @@ export function renderCityCanvas(
       const bob = reduced ? 0 : Math.sin(timeSec * 3.5 + inst.gx) * 3.5;
       const by = center.y - 52 + bob;
 
-      ctx.fillStyle = '#FBF7EE';
-      ctx.strokeStyle = '#D9950F';
-      ctx.lineWidth = 2;
+      // Embossed brass coin medallion with sepia ink outline
+      ctx.fillStyle = '#F6ECDA';
+      ctx.strokeStyle = SEPIA_INK;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(center.x, by, 14, 0, Math.PI * 2);
+      ctx.arc(center.x, by, 14.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#F5B223';
+      ctx.strokeStyle = '#D79B2D';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(center.x, by, 9.5, 0, Math.PI * 2);
+      ctx.arc(center.x, by, 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#E5AD34';
+      ctx.beginPath();
+      ctx.arc(center.x, by, 9.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#7A4C00';
-      ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#4A2E05';
+      ctx.font = '700 10.5px "Fraunces", Georgia, serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('¢', center.x, by + 0.5);
@@ -3190,7 +4158,7 @@ export function renderCityCanvas(
   ctx.fillStyle = lighting.tint;
   ctx.fillRect(0, 0, width, height);
 
-  // 14) Soft cinematic vignette framing the island diorama
+  // 14) Soft warm vignette framing the island diorama
   const vig = ctx.createRadialGradient(
     width / 2,
     height / 2,
@@ -3200,7 +4168,16 @@ export function renderCityCanvas(
     Math.max(width, height) * 0.78
   );
   vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  vig.addColorStop(1, lighting.nightFactor > 0.5 ? 'rgba(6, 12, 26, 0.52)' : 'rgba(14, 34, 58, 0.24)');
+  vig.addColorStop(1, lighting.nightFactor > 0.5 ? 'rgba(6, 12, 26, 0.52)' : 'rgba(38, 28, 20, 0.24)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, width, height);
+
+  // 15) Cached subtle woodblock paper-grain tooth across the finished print
+  const grain = getPaperGrainPattern(ctx);
+  if (grain) {
+    ctx.save();
+    ctx.fillStyle = grain;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
 }

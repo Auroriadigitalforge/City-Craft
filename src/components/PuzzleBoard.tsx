@@ -84,6 +84,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     gainedStars: number;
     isFirstTime: boolean;
     bonusCoins: number;
+    usedHint: boolean;
   } | null>(null);
   const [invalidFlash, setInvalidFlash] = useState(false);
   const [outOfLivesModal, setOutOfLivesModal] = useState(false);
@@ -92,12 +93,12 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
   const [bursts, setBursts] = useState<
     Array<{ id: string; x: number; y: number; color: string }>
   >([]);
-  const [collectedBonusKeys, setCollectedBonusKeys] = useState<string[]>([]);
   const [guideStepIdx, setGuideStepIdx] = useState(0);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const strokeChangedRef = useRef(false);
   const winTriggeredRef = useRef(false);
+  const toastedBonusKeysRef = useRef<Set<string>>(new Set());
 
   // Deterministic 1–2 Bonus Coin Tiles placed along interior cells of the solution
   const bonusTiles = useMemo(() => {
@@ -138,6 +139,21 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     }, 620);
   }, []);
 
+  // Derive collected bonus tiles directly from current non-hinted paths so Undo/Clear/backtrack stay 100% honest
+  const collectedBonusKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (const bt of bonusTiles) {
+      const coveredByPlayer = Object.entries(board.paths).some(([colorId, pts]) => {
+        if (board.hintedColors.includes(colorId)) return false;
+        return pts.some((p) => p.x === bt.x && p.y === bt.y);
+      });
+      if (coveredByPlayer) {
+        keys.push(`${bt.x},${bt.y}`);
+      }
+    }
+    return keys;
+  }, [board.hintedColors, board.paths, bonusTiles]);
+
   // Reset board when level changes
   useEffect(() => {
     setBoard(createInitialBoard(level));
@@ -147,20 +163,21 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     setFlowStreak(0);
     setBestStreak(0);
     setBursts([]);
-    setCollectedBonusKeys([]);
     setGuideStepIdx(0);
+    toastedBonusKeysRef.current = new Set();
     strokeChangedRef.current = false;
     winTriggeredRef.current = false;
   }, [level.id]);
 
   const stats = useMemo(() => getPuzzleStats(level, board), [level, board]);
   const endpoints = useMemo(() => getLevelEndpoints(level), [level]);
+  const usedHint = board.hintedColors.length > 0;
 
-  // Check completion strictly once per win (includes Bonus Tile & Flow Streak rewards!)
+  // Check completion strictly once per win (caps at 2 stars if any hint was used)
   useEffect(() => {
     if (stats.isComplete && !winTriggeredRef.current && !board.activeColor) {
       winTriggeredRef.current = true;
-      const earnedStars = calculateStars(level, Math.max(1, board.moves));
+      const earnedStars = calculateStars(level, Math.max(1, board.moves), usedHint);
       const tileBonus = collectedBonusKeys.length * 10;
       const streakBonus = bestStreak >= 2 ? (bestStreak - 1) * 5 : 0;
       const totalBonus = tileBonus + streakBonus;
@@ -173,6 +190,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
         stars: earnedStars,
         moves: board.moves,
         bonusCoins: totalBonus,
+        usedHint,
         ...res,
       });
     }
@@ -186,6 +204,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     onDismissPuzzleTutorial,
     state.tutorial.puzzleDone,
     stats.isComplete,
+    usedHint,
   ]);
 
   const getCellFromClientPoint = useCallback(
@@ -245,16 +264,17 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     if (res.changed) {
       strokeChangedRef.current = true;
       setBoard(res.board);
-      // Detect crossing a Bonus Golden Coin Tile
+      // Detect crossing a Bonus Golden Coin Tile (burst & toast once per tile)
       const bKey = `${cell.x},${cell.y}`;
       if (
+        !res.trimmed &&
         bonusTiles.some((t) => t.x === cell.x && t.y === cell.y) &&
-        !collectedBonusKeys.includes(bKey)
+        !toastedBonusKeysRef.current.has(bKey)
       ) {
-        setCollectedBonusKeys((prev) => [...prev, bKey]);
+        toastedBonusKeysRef.current.add(bKey);
         spawnBurst(cell.x, cell.y, '#F5B83D');
         audio.coinCollect();
-        onToast('Bonus coin tile! +10¢ on win', 'success');
+        onToast('Bonus coin tile! +10¢ if path stays on win', 'success');
       }
       if (res.connected) {
         const colHex = PIPE_COLORS[board.activeColor]?.hex ?? '#10b981';
@@ -311,7 +331,10 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     if (!ok) return;
     setBoard(res.board);
     audio.hint();
-    onToast(`Revealed ${PIPE_COLORS[res.revealedColor]?.name ?? 'a'} path.`, 'success');
+    onToast(
+      `Revealed ${PIPE_COLORS[res.revealedColor]?.name ?? 'a'} path (max 2★ this puzzle).`,
+      'info'
+    );
   }, [board, level, onConsumeHint, onToast, state.hints, winResult]);
 
   const performClear = useCallback(
@@ -397,35 +420,38 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
     stats.connectedPairs === stats.totalPairs && stats.filledCells < stats.playableCells;
 
   return (
-    <div className="flex h-full w-full flex-col bg-gradient-to-b from-[#d8edf9] via-[#e7f2eb] to-[#f2ece0] text-[#1f2a36]">
-      {/* Top HUD */}
-      <header className="pt-safe flex shrink-0 items-center justify-between gap-2 border-b border-[#d6cbb7] bg-[#fbf7ee]/95 px-3 py-2.5 shadow-sm sm:px-6">
+    <div className="drafting-mat flex h-full w-full flex-col text-[#2B211B]">
+      {/* Stitched Vellum Top Header */}
+      <header className="pt-safe vellum-sheet flex shrink-0 items-center justify-between gap-2 border-x-0 border-t-0 px-3 py-2.5 sm:px-6">
         <button
           onClick={() => requestExit('map')}
-          className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#d6cbb7] bg-white px-3 text-sm font-semibold text-[#1f2a36] transition-colors hover:bg-[#f4efe2] active:scale-[0.98]"
+          className="vellum-btn flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
         >
           <ArrowLeft className="h-4 w-4" />
           <span className="hidden whitespace-nowrap sm:inline">Map</span>
         </button>
 
         <div className="min-w-0 text-center">
-          <p className="truncate text-[11px] font-semibold text-[#526071] tabular-nums">
-            Level {level.id} · {level.chapterTitle}
+          <p className="truncate text-[11px] font-semibold uppercase tracking-wide text-[#625144] tabular-nums">
+            Blueprint {level.id} · {level.chapterTitle}
           </p>
-          <h1 className="font-display truncate text-base font-bold leading-tight sm:text-lg">
+          <h1 className="font-display truncate text-base font-bold leading-tight text-[#2B211B] sm:text-lg">
             {level.title}
           </h1>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="hidden items-center gap-1 text-sm font-bold tabular-nums text-[#c93d35] sm:flex">
-            <Heart className="h-4 w-4 fill-[#e85d4a] text-[#e85d4a]" />
+          <div
+            className="vellum-inset flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold tabular-nums text-[#8F2A21] sm:text-sm"
+            title={regenText ? `Next life in ${regenText}` : 'Lives full'}
+          >
+            <Heart className="h-4 w-4 fill-[#BE4235] text-[#872A21]" />
             <span>{state.lives.current}</span>
           </div>
           <button
             onClick={() => setPaused(true)}
             aria-label="Pause puzzle"
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#d6cbb7] bg-white text-[#1f2a36] transition-colors hover:bg-[#f4efe2]"
+            className="vellum-icon-btn flex h-10 w-10 items-center justify-center rounded-xl"
           >
             <Pause className="h-4 w-4" />
           </button>
@@ -434,17 +460,17 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
       {/* Main Board Area */}
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-3 py-3 sm:gap-4 sm:py-5">
-        {/* Compact progress strip */}
-        <div className="flex w-full max-w-[460px] items-center justify-between gap-4 px-1 text-xs font-semibold tabular-nums sm:text-sm">
-          <span className="text-[#1f2a36]">
+        {/* Compact stitched progress ledger */}
+        <div className="vellum-sheet flex w-full max-w-[464px] items-center justify-between gap-4 rounded-xl px-3.5 py-2 text-xs font-semibold tabular-nums sm:text-sm">
+          <span className="text-[#2B211B]">
             Pairs{' '}
-            <strong className={stats.connectedPairs === stats.totalPairs ? 'text-[#107150]' : ''}>
+            <strong className={stats.connectedPairs === stats.totalPairs ? 'text-[#216B4A]' : ''}>
               {stats.connectedPairs}/{stats.totalPairs}
             </strong>
           </span>
 
           <div className="flex flex-1 items-center gap-2">
-            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#dcd3c1]">
+            <div className="h-2.5 flex-1 overflow-hidden rounded-full border border-[#A58966] bg-[#D8C5A5] shadow-inner">
               <div
                 className="h-full rounded-full transition-transform duration-150 ease-out"
                 style={{
@@ -452,33 +478,39 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   transformOrigin: 'left',
                   transform: `scaleX(${stats.coveragePct / 100})`,
                   backgroundColor:
-                    stats.filledCells === stats.playableCells ? '#10b981' : '#2a85d8',
+                    stats.filledCells === stats.playableCells ? '#2C8A62' : '#2C7F9E',
                 }}
               />
             </div>
-            <span className="min-w-[38px] text-right font-bold text-[#1f2a36]">
+            <span className="min-w-[38px] text-right font-bold text-[#2B211B]">
               {stats.coveragePct}%
             </span>
           </div>
 
-          <span className="text-[#526071]">
-            Moves <strong className="text-[#1f2a36]">{board.moves}</strong>
+          <span className="text-[#625144]">
+            Moves <strong className="text-[#2B211B]">{board.moves}</strong>
           </span>
         </div>
 
-        {/* Live Flow Streak & Bonus Tile readout */}
-        {(flowStreak >= 2 || bonusTiles.length > 0) && (
-          <div className="flex w-full max-w-[460px] items-center justify-center gap-4 text-xs font-bold">
+        {/* Live Flow Streak, Bonus Tile & Hint Star Cap readout */}
+        {(flowStreak >= 2 || bonusTiles.length > 0 || usedHint) && (
+          <div className="flex w-full max-w-[464px] flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-bold">
             {bonusTiles.length > 0 && (
-              <span className="flex items-center gap-1 tabular-nums text-[#8a5d00]">
-                <Coins className="h-3.5 w-3.5 text-[#d9950f]" />
+              <span className="flex items-center gap-1 tabular-nums text-[#704A0B]">
+                <Coins className="h-3.5 w-3.5 text-[#D79B2D]" />
                 Bonus {collectedBonusKeys.length}/{bonusTiles.length}
               </span>
             )}
             {flowStreak >= 2 && (
-              <span className="animate-pop-in flex items-center gap-1 tabular-nums text-[#107150]">
-                <Sparkles className="h-3.5 w-3.5 text-[#10b981]" />
+              <span className="animate-pop-in flex items-center gap-1 tabular-nums text-[#216B4A]">
+                <Sparkles className="h-3.5 w-3.5 text-[#2C8A62]" />
                 Flow ×{flowStreak}
+              </span>
+            )}
+            {usedHint && (
+              <span className="flex items-center gap-1 rounded-md border border-dashed border-[#B88928] bg-[#F5E7C4] px-2 py-0.5 text-[#704A0B]">
+                <Lightbulb className="h-3.5 w-3.5 text-[#B57C18]" />
+                Hint used · 2★ max
               </span>
             )}
           </div>
@@ -486,14 +518,14 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
         {/* Friendly Level 1 Interactive Tutorial Bar by Mira */}
         {level.id === 1 && !state.tutorial.puzzleDone && (
-          <div className="animate-pop-in flex w-full max-w-[460px] items-center justify-between gap-2 rounded-2xl border border-[#bcd6ec] bg-[#eef6fc] px-3.5 py-2 text-xs text-[#1f3b56]">
+          <div className="vellum-sheet animate-pop-in flex w-full max-w-[464px] items-center justify-between gap-2 rounded-xl border-dashed border-[#7D6245] px-3.5 py-2 text-xs text-[#2B211B]">
             <span>
-              <strong>Mira:</strong> Drag between matching symbols without crossing. Fill every empty tile!
+              <strong className="font-display text-[#2C7F9E]">Mira:</strong> Drag between matching ceramic pins without crossing. Fill every empty tile!
             </span>
             <button
               onClick={onDismissPuzzleTutorial}
               aria-label="Dismiss puzzle guide"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[#d8e9f8]"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#625144] hover:bg-[#E5D4B7]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -502,26 +534,32 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
         {/* Helpful reminder when all pairs are connected but cells remain empty */}
         {isBoardFullButIncomplete && (
-          <p className="text-center text-xs font-semibold text-[#c94432]">
+          <p className="text-center text-xs font-bold text-[#8F2A21]">
             Almost there! Stretch paths to fill the remaining {stats.playableCells - stats.filledCells}{' '}
             empty tile{stats.playableCells - stats.filledCells === 1 ? '' : 's'}.
           </p>
         )}
 
-        {/* Responsive Square Puzzle Board */}
+        {/* Walnut & Brass Corner-Bracket Framed Puzzle Board */}
         <div
           ref={gridRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className={`relative aspect-square w-full max-w-[min(460px,calc(100svh-250px))] touch-none select-none overflow-hidden rounded-2xl border-[3px] bg-[#2a3746] p-1.5 shadow-[0_14px_34px_rgba(31,42,54,0.22)] ${
-            invalidFlash ? 'animate-invalid-shake border-[#e85d4a]' : 'border-[#8a7a64]'
+          className={`walnut-frame relative aspect-square w-full max-w-[min(464px,calc(100svh-254px))] touch-none select-none overflow-hidden rounded-2xl p-2 ${
+            invalidFlash ? 'animate-invalid-shake !border-[#BE4235]' : ''
           }`}
         >
-          {/* Underlying cell grid */}
+          {/* Decorative Brass Corner Brackets */}
+          <span className="brass-corner left-1 top-1 rounded-tl-lg border-l-[2.5px] border-t-[2.5px]" aria-hidden="true" />
+          <span className="brass-corner right-1 top-1 rounded-tr-lg border-r-[2.5px] border-t-[2.5px]" aria-hidden="true" />
+          <span className="brass-corner bottom-1 left-1 rounded-bl-lg border-b-[2.5px] border-l-[2.5px]" aria-hidden="true" />
+          <span className="brass-corner bottom-1 right-1 rounded-br-lg border-b-[2.5px] border-r-[2.5px]" aria-hidden="true" />
+
+          {/* Recessed ivory & sandstone cell grid */}
           <div
-            className="grid h-full w-full gap-[3px] rounded-xl"
+            className="grid h-full w-full gap-[3px] rounded-xl bg-[#241913] p-[1px]"
             style={{
               gridTemplateColumns: `repeat(${level.size}, minmax(0, 1fr))`,
               gridTemplateRows: `repeat(${level.size}, minmax(0, 1fr))`,
@@ -535,24 +573,25 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
               return (
                 <div
                   key={`${x},${y}`}
-                  className={`relative flex items-center justify-center rounded-lg ${
+                  className={`relative flex items-center justify-center rounded-md ${
                     obs
-                      ? 'border border-[#5a6673] bg-gradient-to-br from-[#8c96a0] to-[#5d6873] shadow-inner'
+                      ? 'border border-[#4C423A] bg-gradient-to-br from-[#877C72] to-[#564D46] shadow-inner'
                       : checker
-                        ? 'bg-[#f4eee2]'
-                        : 'bg-[#ebe3d4]'
+                        ? 'bg-[#F5ECD9] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_-1px_0_rgba(148,120,86,0.22)]'
+                        : 'bg-[#E9DCC3] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(138,110,76,0.24)]'
                   }`}
                 >
                   {obs && (
-                    <svg viewBox="0 0 36 36" className="h-[72%] w-[72%]" aria-label="Boulder obstacle">
+                    <svg viewBox="0 0 36 36" className="h-[74%] w-[74%]" aria-label="Boulder obstacle">
                       <polygon
                         points="7,28 4,16 14,7 26,9 32,19 27,29"
-                        fill="#737e89"
-                        stroke="#4b5561"
+                        fill="#786F66"
+                        stroke="#2B211B"
                         strokeWidth="2"
                         strokeLinejoin="round"
                       />
-                      <polygon points="10,16 16,10 24,11 22,19" fill="#9ea8b3" opacity="0.65" />
+                      <polygon points="10,16 16,10 24,11 22,19" fill="#B2A79B" opacity="0.65" />
+                      <line x1="15" y1="21" x2="23" y2="25" stroke="#473E36" strokeWidth="1.4" strokeLinecap="round" />
                     </svg>
                   )}
                 </div>
@@ -560,10 +599,10 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
             })}
           </div>
 
-          {/* SVG continuous rounded pipe paths + colorblind-friendly endpoint symbols */}
+          {/* SVG inked ceramic pipe paths + glazed ceramic endpoint pins */}
           <svg
             viewBox="0 0 100 100"
-            className="pointer-events-none absolute inset-1.5 h-[calc(100%-12px)] w-[calc(100%-12px)] overflow-visible"
+            className="pointer-events-none absolute inset-2 h-[calc(100%-16px)] w-[calc(100%-16px)] overflow-visible"
           >
             {/* Paths */}
             {Object.entries(board.paths).map(([colorId, pts]) => {
@@ -580,6 +619,17 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
               const isHinted = board.hintedColors.includes(colorId);
               return (
                 <g key={colorId}>
+                  {/* Soft sepia-ink channel drop shadow */}
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="rgba(43, 33, 27, 0.34)"
+                    strokeWidth={pipeOutlineWidth + 1.1}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    transform="translate(0, 0.55)"
+                  />
+                  {/* Dark inked rim */}
                   <path
                     d={d}
                     fill="none"
@@ -587,8 +637,9 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                     strokeWidth={pipeOutlineWidth}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity={0.92}
+                    opacity={0.95}
                   />
+                  {/* Main gouache pigment body */}
                   <path
                     d={d}
                     fill="none"
@@ -597,23 +648,36 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  {/* Subtle inner specular shine */}
+                  {/* Subtle ceramic specular sheen */}
                   <path
                     d={d}
                     fill="none"
-                    stroke="#ffffff"
+                    stroke="#FFFBF2"
                     strokeWidth={pipeWidth * 0.24}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity={connected || isHinted ? 0.48 : 0.28}
+                    opacity={connected || isHinted ? 0.5 : 0.3}
                   />
-                  {/* Animated flowing luminous energy pulses along connected pipes */}
-                  {(connected || isHinted) && (
+                  {/* Golden brass-drafting stitch on hinted locked paths */}
+                  {isHinted && (
                     <path
                       d={d}
                       fill="none"
-                      stroke="#fffdf2"
-                      strokeWidth={pipeWidth * 0.34}
+                      stroke="#FFE082"
+                      strokeWidth={pipeWidth * 0.3}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray="1.8 2.6"
+                      opacity={0.92}
+                    />
+                  )}
+                  {/* Animated fluid shimmer along player-connected pipes */}
+                  {connected && !isHinted && (
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="#FFFDF2"
+                      strokeWidth={pipeWidth * 0.32}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       opacity={0.78}
@@ -691,7 +755,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
               );
             })()}
 
-            {/* Endpoints with unique symbols for colorblind clarity */}
+            {/* Glazed ceramic & brass endpoint pins with unique colorblind-friendly symbols */}
             {endpoints.map((ep, idx) => {
               const col = PIPE_COLORS[ep.colorId];
               if (!col) return null;
@@ -704,14 +768,16 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
               return (
                 <g key={`${ep.colorId}-${idx}`}>
+                  {/* Subtle pin contact shadow */}
+                  <circle cx={cx} cy={cy + 0.65} r={r} fill="rgba(43, 33, 27, 0.3)" />
                   {active && (
                     <circle
                       cx={cx}
                       cy={cy}
-                      r={r * 1.24}
+                      r={r * 1.26}
                       fill="none"
                       stroke={col.hex}
-                      strokeWidth={1.4}
+                      strokeWidth={1.5}
                       className="animate-endpoint-pulse"
                     />
                   )}
@@ -719,27 +785,36 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                     <circle
                       cx={cx}
                       cy={cy}
-                      r={r * 1.18}
-                      fill={col.hex}
-                      opacity={0.28}
+                      r={r * 1.2}
+                      fill={hinted ? '#F0BC4B' : col.hex}
+                      opacity={hinted ? 0.36 : 0.28}
                     />
                   )}
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={active ? r * 1.08 : r}
+                    r={active ? r * 1.09 : r}
                     fill={col.hex}
-                    stroke={hinted ? '#ffd86e' : '#fbf7ee'}
-                    strokeWidth={hinted ? 1.5 : 1.1}
+                    stroke={hinted ? '#FFE082' : connected ? '#D79B2D' : '#2B211B'}
+                    strokeWidth={hinted ? 1.7 : connected ? 1.35 : 1.05}
+                  />
+                  {/* Inner ceramic rim highlight */}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={(active ? r * 1.09 : r) * 0.8}
+                    fill="none"
+                    stroke="rgba(255, 251, 240, 0.45)"
+                    strokeWidth={0.65}
                   />
                   <text
                     x={cx}
                     y={cy + 0.35}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    fill="#ffffff"
+                    fill="#FFFBF2"
                     style={{
-                      fontSize: `${cellSizeView * 0.34}px`,
+                      fontSize: `${cellSizeView * 0.33}px`,
                       fontWeight: 700,
                     }}
                   >
@@ -791,12 +866,12 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
           </svg>
         </div>
 
-        {/* Bottom Puzzle Action Bar (Thumb-friendly >=48px controls) */}
-        <div className="pb-safe flex w-full max-w-[460px] items-center justify-between gap-2.5">
+        {/* Bottom Puzzle Action Bar (Stitched Vellum & Amber Wax Seal) */}
+        <div className="pb-safe flex w-full max-w-[464px] items-center justify-between gap-2.5">
           <button
             onClick={handleUndo}
             disabled={board.undoStack.length === 0}
-            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[#d6cbb7] bg-[#fbf7ee] px-3 text-sm font-bold text-[#1f2a36] shadow-sm transition-all hover:bg-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45"
+            className="vellum-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Undo2 className="h-4 w-4" />
             <span>Undo</span>
@@ -805,7 +880,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
           <button
             onClick={requestClear}
             disabled={!hasAnyProgress(board)}
-            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-[#d6cbb7] bg-[#fbf7ee] px-3 text-sm font-bold text-[#1f2a36] shadow-sm transition-all hover:bg-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45"
+            className="vellum-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RotateCcw className="h-4 w-4" />
             <span>Clear</span>
@@ -813,10 +888,11 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
           <button
             onClick={handleHint}
-            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border-b-2 px-3 text-sm font-bold shadow-sm transition-all active:scale-[0.97] ${
+            title="Reveals one solved path. Using a hint caps this run at 2 stars."
+            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold ${
               state.hints > 0
-                ? 'border-[#b87b00] bg-[#f5b83d] text-[#2b1f00] hover:brightness-105'
-                : 'border-[#c5bba8] bg-[#e5ddd0] text-[#6d6558]'
+                ? 'wax-seal-amber'
+                : 'vellum-inset cursor-not-allowed text-[#786552]'
             }`}
           >
             <Lightbulb className="h-4 w-4" />
@@ -827,16 +903,18 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
       {/* Pause Modal */}
       {paused && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#182736]/55 p-4">
-          <div className="animate-pop-in w-full max-w-xs rounded-3xl border border-[#d6cbb7] bg-[#fbf7ee] p-6 text-center shadow-2xl">
-            <h2 className="font-display text-2xl font-bold text-[#1f2a36]">Paused</h2>
-            <p className="mt-1 text-xs font-medium text-[#526071] tabular-nums">
-              Level {level.id} · {level.title}
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#231914]/60 p-4">
+          <div className="vellum-sheet vellum-stitch-frame animate-pop-in w-full max-w-xs rounded-2xl p-6 text-center">
+            <span className="brass-rivet absolute left-2 top-2" aria-hidden="true" />
+            <span className="brass-rivet absolute right-2 top-2" aria-hidden="true" />
+            <h2 className="font-display text-2xl font-bold text-[#2B211B]">Paused</h2>
+            <p className="mt-1 text-xs font-medium text-[#625144] tabular-nums">
+              Blueprint {level.id} · {level.title}
             </p>
             <div className="mt-5 flex flex-col gap-2.5">
               <button
                 onClick={() => setPaused(false)}
-                className="min-h-[48px] w-full rounded-2xl border-b-4 border-[#b83826] bg-[#e85d4a] font-bold text-white"
+                className="wax-seal-btn min-h-[48px] w-full rounded-xl font-bold"
               >
                 Resume
               </button>
@@ -845,7 +923,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   setPaused(false);
                   requestClear();
                 }}
-                className="min-h-[46px] w-full rounded-2xl border border-[#d6cbb7] bg-white font-semibold text-[#1f2a36]"
+                className="vellum-btn min-h-[46px] w-full rounded-xl text-sm font-semibold"
               >
                 Restart Board
               </button>
@@ -854,7 +932,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   setPaused(false);
                   onOpenSettings();
                 }}
-                className="min-h-[46px] w-full rounded-2xl border border-[#d6cbb7] bg-white font-semibold text-[#1f2a36]"
+                className="vellum-btn min-h-[46px] w-full rounded-xl text-sm font-semibold"
               >
                 Settings
               </button>
@@ -863,7 +941,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   setPaused(false);
                   requestExit('map');
                 }}
-                className="min-h-[44px] w-full rounded-2xl text-sm font-semibold text-[#526071] hover:bg-[#efe8d8]"
+                className="min-h-[42px] w-full rounded-xl text-sm font-semibold text-[#625144] hover:bg-[#E5D4B7]"
               >
                 Exit to Puzzle Map
               </button>
@@ -872,7 +950,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   setPaused(false);
                   requestExit('city');
                 }}
-                className="min-h-[44px] w-full rounded-2xl text-sm font-semibold text-[#526071] hover:bg-[#efe8d8]"
+                className="min-h-[42px] w-full rounded-xl text-sm font-semibold text-[#625144] hover:bg-[#E5D4B7]"
               >
                 Exit to Town
               </button>
@@ -883,15 +961,15 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
       {/* Confirmation dialog protecting lives */}
       {confirmAction && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#182736]/60 p-4">
-          <div className="animate-pop-in w-full max-w-sm rounded-3xl border border-[#d6cbb7] bg-[#fbf7ee] p-6 text-center shadow-2xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fde7e3] text-[#c93d35]">
-              <Heart className="h-6 w-6 fill-[#e85d4a]" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#231914]/65 p-4">
+          <div className="vellum-sheet vellum-stitch-frame animate-pop-in w-full max-w-sm rounded-2xl p-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#CFA29A] bg-[#F7E9E4] text-[#8F2A21]">
+              <Heart className="h-6 w-6 fill-[#BE4235]" />
             </div>
-            <h2 className="font-display mt-3 text-xl font-bold text-[#1f2a36]">
-              {confirmAction === 'clear' ? 'Clear & Restart?' : 'Leave Puzzle?'}
+            <h2 className="font-display mt-3 text-xl font-bold text-[#2B211B]">
+              {confirmAction === 'clear' ? 'Clear & Restart?' : 'Leave Blueprint?'}
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#526071]">
+            <p className="mt-2 text-sm leading-relaxed text-[#625144]">
               {confirmAction === 'clear'
                 ? 'Restarting an unfinished attempt uses 1 life. You can use Undo anytime for free instead.'
                 : 'Leaving an unfinished puzzle uses 1 life. Your next life regenerates every 15 minutes.'}
@@ -899,7 +977,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
             <div className="mt-5 flex gap-2.5">
               <button
                 onClick={() => setConfirmAction(null)}
-                className="min-h-[46px] flex-1 rounded-2xl border border-[#d6cbb7] bg-white font-semibold text-[#1f2a36]"
+                className="vellum-btn min-h-[46px] flex-1 rounded-xl text-sm font-semibold"
               >
                 Keep Playing
               </button>
@@ -908,7 +986,7 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
                   if (confirmAction === 'clear') performClear(true);
                   else performExit(confirmAction === 'exitMap' ? 'map' : 'city');
                 }}
-                className="min-h-[46px] flex-1 rounded-2xl bg-[#e85d4a] font-bold text-white"
+                className="wax-seal-btn min-h-[46px] flex-1 rounded-xl text-sm font-bold"
               >
                 {confirmAction === 'clear' ? 'Clear (-1)' : 'Leave (-1)'}
               </button>
@@ -919,21 +997,21 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
 
       {/* Out of Lives supportive modal */}
       {outOfLivesModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#182736]/60 p-4">
-          <div className="animate-pop-in w-full max-w-sm rounded-3xl border border-[#d6cbb7] bg-[#fbf7ee] p-6 text-center shadow-2xl">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fde7e3]">
-              <Heart className="h-7 w-7 text-[#e85d4a]" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#231914]/65 p-4">
+          <div className="vellum-sheet vellum-stitch-frame animate-pop-in w-full max-w-sm rounded-2xl p-6 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl border border-[#CFA29A] bg-[#F7E9E4]">
+              <Heart className="h-7 w-7 text-[#BE4235]" />
             </div>
-            <h2 className="font-display mt-3 text-2xl font-bold text-[#1f2a36]">
+            <h2 className="font-display mt-3 text-2xl font-bold text-[#2B211B]">
               Out of Lives
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#526071]">
-              Take a cozy stroll in your town while your lives recharge. Your next life arrives in{' '}
-              <strong className="tabular-nums text-[#1f2a36]">{regenText || '15:00'}</strong>.
+            <p className="mt-2 text-sm leading-relaxed text-[#625144]">
+              Take a cozy stroll in Harborleaf while your lives recharge. Your next life arrives in{' '}
+              <strong className="tabular-nums text-[#2B211B]">{regenText || '15:00'}</strong>.
             </p>
             <button
               onClick={onExitToCity}
-              className="mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-b-4 border-[#b83826] bg-[#e85d4a] font-bold text-white"
+              className="wax-seal-btn mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl font-bold"
             >
               <Home className="h-4 w-4" />
               <span>Visit Town</span>
@@ -942,86 +1020,101 @@ export const PuzzleBoard: React.FC<PuzzleBoardProps> = ({
         </div>
       )}
 
-      {/* Victory Celebration Modal */}
+      {/* Victory Celebration Tally Slip */}
       {winResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#182736]/55 p-4">
-          <div className="animate-pop-in w-full max-w-sm rounded-3xl border-2 border-[#e5d4a8] bg-[#fbf7ee] p-6 text-center shadow-2xl">
-            <p className="text-xs font-bold text-[#107150]">Blueprint Complete</p>
-            <h2 className="font-display mt-1 text-2xl font-bold text-[#1f2a36]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#231914]/62 p-4">
+          <div className="vellum-sheet vellum-stitch-frame animate-pop-in w-full max-w-sm rounded-2xl p-6 text-center">
+            <span className="brass-rivet absolute left-2 top-2" aria-hidden="true" />
+            <span className="brass-rivet absolute right-2 top-2" aria-hidden="true" />
+            <span className="brass-rivet absolute bottom-2 left-2" aria-hidden="true" />
+            <span className="brass-rivet absolute bottom-2 right-2" aria-hidden="true" />
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#216B4A]">
+              Blueprint Sealed &amp; Complete
+            </p>
+            <h2 className="font-display mt-1 text-2xl font-bold text-[#2B211B]">
               {level.title}
             </h2>
 
-            {/* Stars reveal */}
+            {/* Staggered wax-stamped gold stars reveal */}
             <div className="my-5 flex items-center justify-center gap-3">
               {[1, 2, 3].map((s, idx) => (
                 <div
                   key={s}
                   className={s <= winResult.stars ? 'animate-star-pop' : ''}
-                  style={{ animationDelay: `${idx * 100}ms` }}
+                  style={{ animationDelay: `${idx * 110}ms` }}
                 >
                   <Star
                     className={`h-12 w-12 ${
                       s <= winResult.stars
-                        ? 'fill-[#f5b83d] text-[#c78500] drop-shadow-[0_3px_8px_rgba(245,184,61,0.45)]'
-                        : 'fill-[#e5dccb] text-[#cfc3ad]'
+                        ? 'fill-[#F0BC4B] text-[#8F6314] drop-shadow-[0_3px_8px_rgba(215,155,45,0.45)]'
+                        : 'fill-[#DFCEB2] text-[#BBA27C]'
                     }`}
                   />
                 </div>
               ))}
             </div>
 
-            {/* Deterministic rewards breakdown */}
-            <div className="rounded-2xl border border-[#e5dccb] bg-[#f4eee2] p-3.5 text-sm">
+            {/* Stitched vellum tally breakdown */}
+            <div className="vellum-inset rounded-xl p-3.5 text-sm">
               <div className="flex items-center justify-between py-1">
-                <span className="text-[#526071]">
+                <span className="text-[#625144]">
                   {winResult.isFirstTime ? 'First-Time Coins' : 'Replay Bonus'}
                 </span>
-                <span className="flex items-center gap-1 font-bold tabular-nums text-[#8a5d00]">
-                  <Coins className="h-4 w-4 text-[#d9950f]" />+{winResult.earnedCoins}
+                <span className="flex items-center gap-1 font-bold tabular-nums text-[#704A0B]">
+                  <Coins className="h-4 w-4 text-[#D79B2D]" />+{winResult.earnedCoins}
                 </span>
               </div>
               {winResult.bonusCoins > 0 && (
-                <div className="flex items-center justify-between border-t border-[#e0d7c5] py-1">
-                  <span className="text-[#526071]">Streak & Coin Tiles</span>
-                  <span className="flex items-center gap-1 font-bold tabular-nums text-[#107150]">
-                    <Sparkles className="h-3.5 w-3.5 text-[#10b981]" />+{winResult.bonusCoins}
+                <div className="flex items-center justify-between border-t border-dashed border-[#BFA176] py-1">
+                  <span className="text-[#625144]">Streak &amp; Coin Tiles</span>
+                  <span className="flex items-center gap-1 font-bold tabular-nums text-[#216B4A]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#2C8A62]" />+{winResult.bonusCoins}
                   </span>
                 </div>
               )}
-              <div className="flex items-center justify-between border-t border-[#e0d7c5] py-1">
-                <span className="text-[#526071]">New Stars</span>
-                <span className="flex items-center gap-1 font-bold tabular-nums text-[#8a5d00]">
-                  <Star className="h-4 w-4 fill-[#f5b83d] text-[#c78500]" />
+              <div className="flex items-center justify-between border-t border-dashed border-[#BFA176] py-1">
+                <span className="text-[#625144]">New Stars</span>
+                <span className="flex items-center gap-1 font-bold tabular-nums text-[#704A0B]">
+                  <Star className="h-4 w-4 fill-[#F0BC4B] text-[#8F6314]" />
                   +{winResult.gainedStars}
                 </span>
               </div>
-              <div className="flex items-center justify-between border-t border-[#e0d7c5] py-1 text-xs">
-                <span className="text-[#526071]">Moves Used (3★ target ≤ {level.threeStarMaxMoves})</span>
-                <span className="font-bold tabular-nums text-[#1f2a36]">{winResult.moves}</span>
+              <div className="flex items-center justify-between border-t border-dashed border-[#BFA176] py-1 text-xs">
+                <span className="text-[#625144]">
+                  {winResult.usedHint
+                    ? 'Moves Used (Hint cap: 2★ max)'
+                    : `Moves Used (3★ target ≤ ${level.threeStarMaxMoves})`}
+                </span>
+                <span className="font-bold tabular-nums text-[#2B211B]">{winResult.moves}</span>
               </div>
+              {winResult.usedHint && (
+                <p className="mt-1 border-t border-dashed border-[#BFA176] pt-1.5 text-left text-[11px] font-semibold text-[#704A0B]">
+                  Replay without hints to earn the 3rd star.
+                </p>
+              )}
             </div>
 
             <div className="mt-5 flex flex-col gap-2.5">
               {hasNextLevel && (
                 <button
                   onClick={onNextLevel}
-                  className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border-b-4 border-[#b83826] bg-[#e85d4a] font-bold text-white shadow-sm hover:brightness-105"
+                  className="wax-seal-btn flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl font-bold"
                 >
-                  <span>Next Level</span>
+                  <span>Next Blueprint</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               )}
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   onClick={onExitToCity}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-[#d6cbb7] bg-white text-sm font-semibold text-[#1f2a36] hover:bg-[#f4efe2]"
+                  className="vellum-btn flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl text-sm font-semibold"
                 >
                   <Home className="h-4 w-4" />
                   <span>Town</span>
                 </button>
                 <button
                   onClick={onExitToMap}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-[#d6cbb7] bg-white text-sm font-semibold text-[#1f2a36] hover:bg-[#f4efe2]"
+                  className="vellum-btn flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl text-sm font-semibold"
                 >
                   <Map className="h-4 w-4" />
                   <span>Map</span>

@@ -1,6 +1,7 @@
 import type {
   BuildingDef,
   CharacterId,
+  DailyRewardDef,
   DistrictDef,
   FestivalDef,
   LandParcel,
@@ -9,9 +10,10 @@ import type {
   Rotation,
   StoryBeat,
   TownEventDef,
+  TownProblemDef,
 } from './types';
 
-export const GRID_SIZE = 12; // 12×12 expandable diamond island
+export const GRID_SIZE = 16; // 16×16 expandable diamond island with mountain ridge
 export const MAX_LIVES = 5;
 export const LIFE_REGEN_MS = 15 * 60 * 1000; // 15 minutes per life
 export const OFFLINE_CAP_MS = 8 * 60 * 60 * 1000; // 8 hours offline production cap
@@ -219,6 +221,146 @@ export const BUILDING_CATALOG: BuildingDef[] = [
     upgradeCosts: [380, 620],
     color: '#EDE9DF',
     roofColor: '#2E6C8A',
+  },
+  // === ADDITIONAL HOUSES ===
+  {
+    id: 'townhouse',
+    name: 'Harbor Townhouse',
+    category: 'Buildings',
+    width: 1,
+    height: 1,
+    canRotate: true,
+    cost: 65,
+    devScore: 32,
+    description: 'Tall two-story gabled rowhouse with dormers and window boxes.',
+    coinPerMin: 18,
+    storageCap: 90,
+    maxLevel: 3,
+    upgradeCosts: [88, 165],
+    color: '#ECE6DA',
+    roofColor: '#3A5E7A',
+  },
+  {
+    id: 'beach_bungalow',
+    name: 'Seaside Bungalow',
+    category: 'Buildings',
+    width: 1,
+    height: 1,
+    canRotate: true,
+    cost: 75,
+    devScore: 36,
+    description: 'Breezy coastal home with a turquoise roof and shaded porch deck.',
+    coinPerMin: 21,
+    storageCap: 105,
+    maxLevel: 3,
+    upgradeCosts: [100, 185],
+    color: '#FBF5E6',
+    roofColor: '#2296A8',
+  },
+  {
+    id: 'alpine_chalet',
+    name: 'Alpine Chalet',
+    category: 'Buildings',
+    width: 1,
+    height: 1,
+    canRotate: true,
+    cost: 95,
+    devScore: 46,
+    description: 'Cozy timber A-frame chalet with a steep snow-trimmed cedar roof.',
+    coinPerMin: 26,
+    storageCap: 130,
+    maxLevel: 3,
+    upgradeCosts: [125, 230],
+    color: '#B88454',
+    roofColor: '#69442E',
+  },
+  {
+    id: 'country_manor',
+    name: 'Timber Manor',
+    category: 'Buildings',
+    width: 2,
+    height: 1,
+    canRotate: true,
+    cost: 125,
+    devScore: 58,
+    description: 'Half-timbered estate house with stone chimney and hedged garden.',
+    coinPerMin: 32,
+    storageCap: 160,
+    maxLevel: 3,
+    upgradeCosts: [160, 290],
+    color: '#F5EFE2',
+    roofColor: '#8E4332',
+  },
+
+  // === FACTORIES ===
+  {
+    id: 'lumber_mill',
+    name: 'Timber Sawmill',
+    category: 'Factories',
+    width: 2,
+    height: 1,
+    canRotate: true,
+    cost: 115,
+    devScore: 52,
+    description: 'Sawmill shed with stacked pine logs, timber yard, and rotating blade vent.',
+    coinPerMin: 34,
+    storageCap: 170,
+    maxLevel: 3,
+    upgradeCosts: [145, 260],
+    color: '#C7925B',
+    roofColor: '#6B4930',
+  },
+  {
+    id: 'textile_mill',
+    name: 'Coastal Textile Mill',
+    category: 'Factories',
+    width: 2,
+    height: 1,
+    canRotate: true,
+    cost: 165,
+    devScore: 74,
+    description: 'Victorian weaving mill with arched windows, loading bay, and spinning wheel.',
+    coinPerMin: 46,
+    storageCap: 230,
+    maxLevel: 3,
+    upgradeCosts: [200, 355],
+    color: '#EDE4D3',
+    roofColor: '#3E5368',
+  },
+  {
+    id: 'brick_factory',
+    name: 'Kiln & Brickworks',
+    category: 'Factories',
+    width: 2,
+    height: 2,
+    canRotate: true,
+    cost: 190,
+    devScore: 88,
+    description: 'Red-brick hall with sawtooth skylight roof, tall chimney, and clay pallets.',
+    coinPerMin: 54,
+    storageCap: 270,
+    maxLevel: 3,
+    upgradeCosts: [230, 410],
+    color: '#B85A44',
+    roofColor: '#4E5863',
+  },
+  {
+    id: 'steel_foundry',
+    name: 'Harbor Foundry',
+    category: 'Factories',
+    width: 2,
+    height: 2,
+    canRotate: true,
+    cost: 290,
+    devScore: 138,
+    unlockDistrict: 'riverside',
+    description: 'Heavy ironworks with twin smokestacks, glowing forge bay, and yard crane.',
+    coinPerMin: 82,
+    storageCap: 420,
+    maxLevel: 3,
+    upgradeCosts: [340, 580],
+    color: '#5E6873',
+    roofColor: '#363E47',
   },
 
   // === LUXURY ===
@@ -549,6 +691,67 @@ export const LAND_PARCELS: LandParcel[] = [
     starCost: 14,
     districtHint: 'Harbor promenade corner',
   },
+  // === EXPANDED OUTER ISLAND LAND (16×16) ===
+  {
+    id: 'east_plains',
+    name: 'East Plains',
+    x0: 12,
+    y0: 3,
+    x1: 15,
+    y1: 8,
+    starCost: 8,
+    districtHint: 'Wide sunlit fields for homes & mills',
+  },
+  {
+    id: 'south_meadows',
+    name: 'South Meadows',
+    x0: 3,
+    y0: 12,
+    x1: 8,
+    y1: 15,
+    starCost: 8,
+    districtHint: 'Spacious southern meadow flats',
+  },
+  {
+    id: 'summit_ridge',
+    name: 'Summit Ridge',
+    x0: 12,
+    y0: 0,
+    x1: 15,
+    y1: 2,
+    starCost: 12,
+    districtHint: 'Alpine foothills below Harborleaf Peak',
+  },
+  {
+    id: 'east_harbor',
+    name: 'East Harbor',
+    x0: 12,
+    y0: 9,
+    x1: 15,
+    y1: 11,
+    starCost: 10,
+    districtHint: 'Breezy bluff facing the eastern sea',
+  },
+  {
+    id: 'timber_valley',
+    name: 'Timber Valley',
+    x0: 0,
+    y0: 12,
+    x1: 2,
+    y1: 15,
+    starCost: 10,
+    districtHint: 'River-edge valley by the waterfalls',
+  },
+  {
+    id: 'foundry_point',
+    name: 'Foundry Point',
+    x0: 9,
+    y0: 12,
+    x1: 15,
+    y1: 15,
+    starCost: 12,
+    districtHint: 'Broad peninsula ideal for factories',
+  },
 ];
 
 export const DISTRICTS: DistrictDef[] = [
@@ -652,12 +855,20 @@ export const NATURAL_WATER_CELLS: Array<{ x: number; y: number; kind: 'river' | 
   { x: 1, y: 9, kind: 'river' },
   { x: 1, y: 10, kind: 'river' },
   { x: 1, y: 11, kind: 'river' },
-  // East shimmering Crystal Lake feeding Waterfall 2 (south-east cliff edge)
+  { x: 1, y: 12, kind: 'river' },
+  { x: 1, y: 13, kind: 'river' },
+  { x: 1, y: 14, kind: 'river' },
+  { x: 1, y: 15, kind: 'river' },
+  // East shimmering Crystal Lake feeding Waterfall 2 (east-south cliff edge)
   { x: 9, y: 6, kind: 'lake' },
   { x: 10, y: 6, kind: 'lake' },
   { x: 9, y: 7, kind: 'lake' },
   { x: 10, y: 7, kind: 'lake' },
   { x: 11, y: 7, kind: 'lake' },
+  { x: 12, y: 7, kind: 'lake' },
+  { x: 13, y: 7, kind: 'lake' },
+  { x: 14, y: 7, kind: 'lake' },
+  { x: 15, y: 7, kind: 'lake' },
   { x: 10, y: 8, kind: 'lake' },
   { x: 11, y: 8, kind: 'lake' },
 ];
@@ -861,5 +1072,316 @@ export const MISSIONS: MissionDef[] = [
     coinReward: 250,
     starReward: 2,
     hintReward: 2,
+  },
+];
+
+export const DAILY_REWARDS: DailyRewardDef[] = [
+  { day: 1, label: 'Welcome Stipend', coins: 60, stars: 0, hints: 0 },
+  { day: 2, label: 'Builder’s Note', coins: 85, stars: 0, hints: 1 },
+  { day: 3, label: 'Harbor Starlight', coins: 110, stars: 1, hints: 0 },
+  { day: 4, label: 'Mira’s Compass', coins: 140, stars: 0, hints: 1 },
+  { day: 5, label: 'Town Charter', coins: 175, stars: 1, hints: 1 },
+  { day: 6, label: 'Festival Purse', coins: 220, stars: 2, hints: 0 },
+  { day: 7, label: 'Grand Almanac Gift', coins: 320, stars: 3, hints: 2 },
+];
+
+export const TOWN_PROBLEM_COOLDOWN_MS = 5 * 60 * 1000; // A new everyday issue pops up every 5 minutes after solving
+
+export const TOWN_PROBLEMS: TownProblemDef[] = [
+  {
+    id: 'clogged_drain',
+    title: 'Flooded Corner Drain',
+    location: 'Cobble Lane Crossing',
+    reporter: 'pip',
+    description:
+      'After last night’s drizzle, rainwater is pooling right over the footpath because fallen blossom leaves packed the street grate tight.',
+    options: [
+      {
+        id: 'clear_grate',
+        label: 'Clear the grate & place a leaf screen',
+        detail: 'Scoop out the wet leaves and add a simple mesh cover.',
+        isCorrect: true,
+        feedback:
+          'Water drained away in seconds! The mesh screen will keep leaves from blocking the grate again.',
+      },
+      {
+        id: 'paint_sign',
+        label: 'Paint a bigger puddle warning sign',
+        detail: 'Remind pedestrians to hop over the deep water.',
+        isCorrect: false,
+        feedback:
+          'A sign warns walkers, but the water will keep rising whenever it rains.',
+      },
+      {
+        id: 'fill_sand',
+        label: 'Dump sand across the whole lane',
+        detail: 'Try to soak up the water with heavy sand bags.',
+        isCorrect: false,
+        feedback:
+          'Wet sand turns into sticky mud and clogs the drain pipe even worse.',
+      },
+    ],
+    coinReward: 75,
+    starReward: 0,
+    hintReward: 1,
+  },
+  {
+    id: 'bridge_jam',
+    title: 'Morning Bridge Traffic Jam',
+    location: 'West Brook Stone Bridge',
+    reporter: 'rowan',
+    description:
+      'Bakery vans and timber carts keep meeting head-on at the narrow stone bridge every morning, backing up traffic down both lanes.',
+    options: [
+      {
+        id: 'close_bridge',
+        label: 'Close the bridge until noon',
+        detail: 'Stop all carts from crossing during breakfast hours.',
+        isCorrect: false,
+        feedback:
+          'Closing the bridge leaves morning deliveries stranded and customers hungry!',
+      },
+      {
+        id: 'stagger_schedule',
+        label: 'Set alternating crossing turns & pull-outs',
+        detail: 'Add simple yield markers and stagger heavy cart times.',
+        isCorrect: true,
+        feedback:
+          'Traffic flows smoothly again! Both bakers and builders now reach town on time.',
+      },
+      {
+        id: 'honk_louder',
+        label: 'Ask drivers to honk louder on approach',
+        detail: 'Rely on louder horns so carts hear each other.',
+        isCorrect: false,
+        feedback:
+          'Louder horns wake up nearby cottages without freeing up space on the bridge.',
+      },
+    ],
+    coinReward: 95,
+    starReward: 1,
+    hintReward: 0,
+  },
+  {
+    id: 'dim_lanterns',
+    title: 'Dim Evening Footpath',
+    location: 'Harborleaf Green',
+    reporter: 'mira',
+    description:
+      'When dusk settles, the path between the cherry park and cottages gets too dark to see cobblestones and flower beds clearly.',
+    options: [
+      {
+        id: 'solar_lanterns',
+        label: 'Space warm shaded lanterns along the path',
+        detail: 'Add low-glare solar lamp posts at each bend.',
+        isCorrect: true,
+        feedback:
+          'Lovely warm pools of light guide walkers safely home without disturbing the starry sky!',
+      },
+      {
+        id: 'white_chalk',
+        label: 'Draw chalk arrows on the stones',
+        detail: 'Trace the edge of the lane every evening.',
+        isCorrect: false,
+        feedback:
+          'Chalk washes away in the first shower and stays hard to spot in the dark.',
+      },
+      {
+        id: 'giant_floodlight',
+        label: 'Aim one bright floodlight over the cottages',
+        detail: 'Blast the entire square with a single harsh beam.',
+        isCorrect: false,
+        feedback:
+          'Too harsh! The glare shines into bedroom windows and hides the stars above.',
+      },
+    ],
+    coinReward: 85,
+    starReward: 0,
+    hintReward: 1,
+  },
+  {
+    id: 'stray_sheep',
+    title: 'Sheep in the Marigolds',
+    location: 'South Flower Garden',
+    reporter: 'pip',
+    description:
+      'Two fluffy sheep found a loose gap beside the meadow and keep nibbling every fresh marigold bed right before sunrise.',
+    options: [
+      {
+        id: 'mend_fence',
+        label: 'Mend the fence gap & latch the gate',
+        detail: 'Replace the broken rail and leave fresh clover in their pasture.',
+        isCorrect: true,
+        feedback:
+          'The sheep happily munch clover in their own meadow while the marigolds bloom untouched!',
+      },
+      {
+        id: 'shoo_daily',
+        label: 'Assign someone to chase them every dawn',
+        detail: 'Wake up early and herd them back by hand.',
+        isCorrect: false,
+        feedback:
+          'That wears everyone out, and the clever sheep slip right back through the same gap.',
+      },
+      {
+        id: 'remove_flowers',
+        label: 'Stop planting flowers altogether',
+        detail: 'Leave the planter boxes bare dirt.',
+        isCorrect: false,
+        feedback:
+          'Neighbors love the town gardens—fixing the fence keeps both flowers and sheep happy.',
+      },
+    ],
+    coinReward: 90,
+    starReward: 1,
+    hintReward: 0,
+  },
+  {
+    id: 'low_smoke',
+    title: 'Smoky Bakery Chimney',
+    location: 'Corner Bakery Alley',
+    reporter: 'pip',
+    description:
+      'Every breeze blows dark woodsmoke straight toward the drying laundry lines and open kitchen windows next door.',
+    options: [
+      {
+        id: 'ban_baking',
+        label: 'Tell the bakery to stop baking bread',
+        detail: 'Keep the ovens cold until the wind changes.',
+        isCorrect: false,
+        feedback:
+          'Harborleaf would miss its warm morning loaves—and the bakery needs its ovens!',
+      },
+      {
+        id: 'flue_cap',
+        label: 'Clean the flue & raise the chimney cap',
+        detail: 'Use dry seasoned wood so smoke rises cleanly above roofs.',
+        isCorrect: true,
+        feedback:
+          'Cleaner draft, zero soot, and fresh bread aroma wafting gently above the rooftops!',
+      },
+      {
+        id: 'fan_blow',
+        label: 'Point a small desk fan at the door',
+        detail: 'Hope one tiny fan pushes all the smoke away.',
+        isCorrect: false,
+        feedback:
+          'A desk fan barely reaches the chimney top and leaves soot inside the flue.',
+      },
+    ],
+    coinReward: 100,
+    starReward: 0,
+    hintReward: 1,
+  },
+  {
+    id: 'muddy_shortcut',
+    title: 'Slippery Creek Shortcut',
+    location: 'West Brook Path',
+    reporter: 'mira',
+    description:
+      'Residents taking the shortcut along the creek bank keep slipping in soft mud after morning dew and rain showers.',
+    options: [
+      {
+        id: 'rope_barrier',
+        label: 'Put up a rope forcing a huge detour',
+        detail: 'Make everyone walk twice as far around town.',
+        isCorrect: false,
+        feedback:
+          'Folks still duck under the rope because they need the direct crossing.',
+      },
+      {
+        id: 'gravel_stones',
+        label: 'Lay gravel drainage & flat stepping stones',
+        detail: 'Firm up the wet soil with raised flagstones.',
+        isCorrect: true,
+        feedback:
+          'Dry, sturdy footing all season long—and the flagstones look charming beside the brook!',
+      },
+      {
+        id: 'cardboard_sheets',
+        label: 'Spread old cardboard boxes over the mud',
+        detail: 'Cover the slick path with loose paper.',
+        isCorrect: false,
+        feedback:
+          'Wet cardboard turns slippery and falls apart within an hour.',
+      },
+    ],
+    coinReward: 85,
+    starReward: 1,
+    hintReward: 0,
+  },
+  {
+    id: 'market_signs',
+    title: 'Confusing Market Prices',
+    location: 'Riverside Market',
+    reporter: 'rowan',
+    description:
+      'Sun-bleached chalkboards make prices hard to read, causing long checkout queues and frustrated shoppers at the stalls.',
+    options: [
+      {
+        id: 'guess_price',
+        label: 'Let shoppers guess what each basket costs',
+        detail: 'Sort out payments only after packing bags.',
+        isCorrect: false,
+        feedback:
+          'That slows the queue even more and sparks awkward misunderstandings.',
+      },
+      {
+        id: 'clear_plaques',
+        label: 'Refresh bold wooden price plaques',
+        detail: 'Hang high-contrast tags with clear unit prices at each basket.',
+        isCorrect: true,
+        feedback:
+          'Shoppers breeze through the stalls and stallholders report their best market day yet!',
+      },
+      {
+        id: 'tiny_stickers',
+        label: 'Write prices in tiny pencil on the undersides',
+        detail: 'Ask buyers to flip every crate upside down.',
+        isCorrect: false,
+        feedback:
+          'Tipping crates spills fresh fruit and makes prices even harder to spot.',
+      },
+    ],
+    coinReward: 95,
+    starReward: 0,
+    hintReward: 1,
+  },
+  {
+    id: 'noisy_sawmill',
+    title: 'Late-Night Sawmill Noise',
+    location: 'Timber Valley Edge',
+    reporter: 'rowan',
+    description:
+      'Heavy sawing late into the evening keeps families in nearby cottages awake, though the mill still needs to fill lumber orders.',
+    options: [
+      {
+        id: 'quiet_hours',
+        label: 'Shift loud sawing to daytime & pad the shed',
+        detail: 'Run quiet stacking at dusk and add timber sound baffles.',
+        isCorrect: true,
+        feedback:
+          'Peaceful nights return to the cottages while every lumber order still ships on time!',
+      },
+      {
+        id: 'free_earplugs',
+        label: 'Ignore the schedule and tell folks to sleep earlier',
+        detail: 'Keep the loudest saw running past midnight.',
+        isCorrect: false,
+        feedback:
+          'Neighbors stay exhausted and unhappy—a better schedule solves it for everyone.',
+      },
+      {
+        id: 'shut_mill',
+        label: 'Lock up the sawmill for the entire month',
+        detail: 'Cancel all building lumber deliveries.',
+        isCorrect: false,
+        feedback:
+          'Halting the mill stalls town repairs and puts builders out of work.',
+      },
+    ],
+    coinReward: 120,
+    starReward: 1,
+    hintReward: 1,
   },
 ];

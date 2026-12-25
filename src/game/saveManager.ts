@@ -7,6 +7,7 @@ import {
   LIFE_REGEN_MS,
   MAX_LIVES,
   OFFLINE_CAP_MS,
+  TOWN_PROBLEMS,
   getBuildingStats,
   getRotatedFootprint,
   isCellUnlocked,
@@ -15,6 +16,7 @@ import {
 import type {
   BuildingInstance,
   BuildingPlacementCheck,
+  DailyRewardState,
   GameState,
   Rotation,
 } from './types';
@@ -106,6 +108,16 @@ export function createNewGameState(now = Date.now()): GameState {
       puzzleDone: false,
       skipped: false,
     },
+    dailyRewards: {
+      lastClaimDay: null,
+      streak: 0,
+      totalClaims: 0,
+    },
+    townProblems: {
+      currentIndex: 0,
+      solvedCount: 0,
+      nextProblemAt: 0,
+    },
   };
 }
 
@@ -181,6 +193,46 @@ function validateAndMigrateState(raw: unknown): GameState | null {
       ...base.tutorial,
       ...(obj.tutorial ?? {}),
     },
+    dailyRewards:
+      obj.dailyRewards && typeof obj.dailyRewards === 'object'
+        ? {
+            lastClaimDay:
+              typeof obj.dailyRewards.lastClaimDay === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(obj.dailyRewards.lastClaimDay)
+                ? obj.dailyRewards.lastClaimDay
+                : null,
+            streak:
+              typeof obj.dailyRewards.streak === 'number' &&
+              Number.isFinite(obj.dailyRewards.streak)
+                ? Math.max(0, Math.min(7, Math.floor(obj.dailyRewards.streak)))
+                : 0,
+            totalClaims:
+              typeof obj.dailyRewards.totalClaims === 'number' &&
+              Number.isFinite(obj.dailyRewards.totalClaims)
+                ? Math.max(0, Math.floor(obj.dailyRewards.totalClaims))
+                : 0,
+          }
+        : base.dailyRewards,
+    townProblems:
+      obj.townProblems && typeof obj.townProblems === 'object'
+        ? {
+            currentIndex:
+              typeof obj.townProblems.currentIndex === 'number' &&
+              Number.isFinite(obj.townProblems.currentIndex)
+                ? Math.max(0, Math.floor(obj.townProblems.currentIndex)) % TOWN_PROBLEMS.length
+                : 0,
+            solvedCount:
+              typeof obj.townProblems.solvedCount === 'number' &&
+              Number.isFinite(obj.townProblems.solvedCount)
+                ? Math.max(0, Math.floor(obj.townProblems.solvedCount))
+                : 0,
+            nextProblemAt:
+              typeof obj.townProblems.nextProblemAt === 'number' &&
+              Number.isFinite(obj.townProblems.nextProblemAt)
+                ? Math.max(0, obj.townProblems.nextProblemAt)
+                : 0,
+          }
+        : base.townProblems,
   };
 }
 
@@ -523,5 +575,111 @@ export function checkDistrictUnlocks(state: GameState): {
     },
     newlyUnlocked,
     storyBeatId,
+  };
+}
+
+/** Local YYYY-MM-DD key for daily reward tracking */
+export function getLocalDayKey(nowMs: number): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseDayKeyToUtcMs(key: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]) - 1;
+  const d = Number(match[3]);
+  return Date.UTC(y, m, d);
+}
+
+export function getCalendarDayDiff(fromKey: string, toKey: string): number {
+  const a = parseDayKeyToUtcMs(fromKey);
+  const b = parseDayKeyToUtcMs(toKey);
+  if (a === null || b === null) return 999;
+  return Math.round((b - a) / 86400000);
+}
+
+export interface DailyRewardStatus {
+  todayKey: string;
+  canClaim: boolean;
+  /** The 1..7 calendar slot available to claim now (or next tomorrow if already claimed) */
+  targetDay: number;
+  /** Days already stamped in the current 7-day cycle (0..7) */
+  claimedCountInCycle: number;
+  /** Day claimed today if !canClaim */
+  claimedTodayDay: number | null;
+  /** True when the player missed a day and restarted on Day 1 */
+  streakReset: boolean;
+  msUntilNextDay: number;
+}
+
+export function getMsUntilNextDay(nowMs: number): number {
+  const d = new Date(nowMs);
+  const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
+  return Math.max(0, nextMidnight.getTime() - nowMs);
+}
+
+export function getDailyRewardStatus(
+  daily: DailyRewardState,
+  nowMs: number
+): DailyRewardStatus {
+  const todayKey = getLocalDayKey(nowMs);
+  const msUntilNextDay = getMsUntilNextDay(nowMs);
+
+  if (!daily.lastClaimDay) {
+    return {
+      todayKey,
+      canClaim: true,
+      targetDay: 1,
+      claimedCountInCycle: 0,
+      claimedTodayDay: null,
+      streakReset: false,
+      msUntilNextDay,
+    };
+  }
+
+  const diff = getCalendarDayDiff(daily.lastClaimDay, todayKey);
+
+  // diff <= 0 guards against backwards system clock double-claims
+  if (diff <= 0) {
+    const claimed = Math.max(1, Math.min(7, daily.streak || 1));
+    return {
+      todayKey,
+      canClaim: false,
+      targetDay: claimed >= 7 ? 1 : claimed + 1,
+      claimedCountInCycle: claimed,
+      claimedTodayDay: claimed,
+      streakReset: false,
+      msUntilNextDay,
+    };
+  }
+
+  if (diff === 1) {
+    const prev = Math.max(0, Math.min(7, daily.streak));
+    const nextDay = prev >= 7 ? 1 : prev + 1;
+    return {
+      todayKey,
+      canClaim: true,
+      targetDay: nextDay,
+      claimedCountInCycle: prev >= 7 ? 0 : prev,
+      claimedTodayDay: null,
+      streakReset: false,
+      msUntilNextDay,
+    };
+  }
+
+  // Missed at least one full calendar day -> start fresh at Day 1
+  return {
+    todayKey,
+    canClaim: true,
+    targetDay: 1,
+    claimedCountInCycle: 0,
+    claimedTodayDay: null,
+    streakReset: daily.streak > 0,
+    msUntilNextDay,
   };
 }

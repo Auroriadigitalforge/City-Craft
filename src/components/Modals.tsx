@@ -174,10 +174,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   key={opt.id}
                   onClick={() => onUpdate({ dayNightMode: opt.id })}
-                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg text-xs font-bold ${
+                  aria-pressed={settings.dayNightMode === opt.id}
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg text-xs font-bold transition-colors ${
                     settings.dayNightMode === opt.id
                       ? 'bg-white text-[#1f2a36] shadow-sm'
-                      : 'text-[#526071]'
+                      : 'text-[#526071] hover:text-[#1f2a36]'
                   }`}
                 >
                   {opt.icon}

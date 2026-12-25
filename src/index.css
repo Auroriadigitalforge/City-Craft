@@ -3,15 +3,33 @@
 @theme {
   --font-display: "Fraunces", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --color-parchment: #fbf7ee;
-  --color-parchment-deep: #efe8d8;
-  --color-ink: #1f2a36;
-  --color-ink-muted: #526071;
-  --color-terracotta: #e85d4a;
-  --color-terracotta-dark: #c94432;
-  --color-gold: #f59e0b;
-  --color-emerald-valid: #10b981;
-  --color-water: #4fa8d8;
+
+  /* Confirmed Palette: Warm Painted Storybook Woodblock & Map-Maker Vellum */
+  --color-vellum: #f6ecda;
+  --color-vellum-edge: #e3d2b4;
+  --color-vellum-deep: #d5c09d;
+  --color-stitch: #9a7d5b;
+  --color-ink: #2b211b;
+  --color-ink-muted: #625144;
+  --color-wax-seal: #be4235;
+  --color-wax-dark: #872a21;
+  --color-brass: #d79b2d;
+  --color-brass-dark: #8f6314;
+  --color-sea: #2c7f9e;
+  --color-meadow: #74a859;
+  --color-pine: #355f40;
+  --color-clay: #c75b43;
+  --color-walnut: #3b2a20;
+  --color-walnut-deep: #241913;
+
+  /* Legacy aliases for phased compatibility across untouched screens */
+  --color-parchment: #f6ecda;
+  --color-parchment-deep: #e3d2b4;
+  --color-terracotta: #be4235;
+  --color-terracotta-dark: #872a21;
+  --color-gold: #d79b2d;
+  --color-emerald-valid: #2c8a62;
+  --color-water: #2c7f9e;
 }
 
 @layer base {
@@ -24,6 +42,7 @@
     padding: 0;
     overflow: hidden;
     font-family: var(--font-sans);
+    color: var(--color-ink);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
@@ -44,6 +63,185 @@
 
 .pt-safe {
   padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Map-Maker Stitched Vellum & Wax Seal Material System                       */
+/* -------------------------------------------------------------------------- */
+
+.vellum-sheet {
+  position: relative;
+  background: linear-gradient(168deg, #faf3e4 0%, #f4e8d2 58%, #ead9bc 100%);
+  border: 1.5px solid #7d6245;
+  box-shadow:
+    0 12px 28px rgba(43, 33, 27, 0.24),
+    0 2px 0 rgba(255, 251, 242, 0.72) inset,
+    0 -2px 0 rgba(125, 98, 69, 0.2) inset;
+  color: #2b211b;
+}
+
+.vellum-stitch-frame {
+  position: relative;
+}
+
+.vellum-stitch-frame::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: inherit;
+  border: 1px dashed rgba(154, 125, 91, 0.62);
+  pointer-events: none;
+}
+
+.vellum-inset {
+  background: linear-gradient(180deg, #eadbc0 0%, #efe3cc 100%);
+  border: 1px dashed #a78a67;
+  box-shadow: inset 0 1px 3px rgba(43, 33, 27, 0.12);
+}
+
+.vellum-btn {
+  background: linear-gradient(180deg, #fcf7ec 0%, #efe2c9 100%);
+  border: 1.5px solid #8a6e4f;
+  border-bottom-width: 3px;
+  border-bottom-color: #6b5239;
+  color: #2b211b;
+  box-shadow:
+    0 3px 8px rgba(43, 33, 27, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.75) inset;
+  transition: transform 110ms ease, filter 110ms ease, background 110ms ease, border-color 110ms ease;
+}
+
+.vellum-btn:hover:not(:disabled) {
+  filter: brightness(1.03);
+  border-color: #5c4430;
+}
+
+.vellum-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  border-bottom-width: 1.5px;
+}
+
+.vellum-icon-btn {
+  background: linear-gradient(180deg, #fbf4e6 0%, #eadbc0 100%);
+  border: 1.5px solid #8a6e4f;
+  border-bottom-width: 3px;
+  border-bottom-color: #654e37;
+  color: #2b211b;
+  box-shadow:
+    0 4px 10px rgba(43, 33, 27, 0.18),
+    0 1px 0 rgba(255, 252, 245, 0.78) inset;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.vellum-icon-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.vellum-icon-btn:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.97);
+  border-bottom-width: 1.5px;
+}
+
+.wax-seal-btn {
+  background: radial-gradient(circle at 30% 24%, #d35345 0%, #be4235 55%, #9f3227 100%);
+  border: 1.5px solid #75221a;
+  border-bottom: 4px solid #6b1d16;
+  color: #fff8ed;
+  box-shadow:
+    0 6px 14px rgba(43, 21, 16, 0.3),
+    0 1px 0 rgba(255, 214, 198, 0.45) inset;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.wax-seal-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.wax-seal-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.wax-seal-amber {
+  background: radial-gradient(circle at 30% 24%, #f2bf4f 0%, #d79b2d 62%, #b57c18 100%);
+  border: 1.5px solid #7a520d;
+  border-bottom: 4px solid #6d4709;
+  color: #2b1d07;
+  box-shadow:
+    0 5px 12px rgba(43, 30, 10, 0.24),
+    0 1px 0 rgba(255, 245, 210, 0.65) inset;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.wax-seal-amber:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.wax-seal-amber:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.wax-seal-emerald {
+  background: radial-gradient(circle at 30% 24%, #40a578 0%, #2c8a62 60%, #206a4a 100%);
+  border: 1.5px solid #184e37;
+  border-bottom: 4px solid #154430;
+  color: #f6fcf7;
+  box-shadow:
+    0 5px 12px rgba(18, 48, 34, 0.26),
+    0 1px 0 rgba(196, 246, 222, 0.42) inset;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.wax-seal-emerald:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.wax-seal-emerald:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.brass-rivet {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #fbe09c 0%, #d79b2d 55%, #845a13 100%);
+  border: 0.75px solid #5e3f0b;
+  box-shadow: 0 1px 1px rgba(43, 33, 27, 0.35);
+}
+
+/* Warm cartographer's drafting mat for Puzzle Mode */
+.drafting-mat {
+  background-color: #e9ddc5;
+  background-image:
+    radial-gradient(circle at 50% 38%, rgba(255, 250, 238, 0.72) 0%, rgba(232, 217, 189, 0.22) 60%, rgba(164, 138, 102, 0.26) 100%),
+    linear-gradient(rgba(130, 104, 72, 0.085) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(130, 104, 72, 0.085) 1px, transparent 1px),
+    linear-gradient(rgba(130, 104, 72, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(130, 104, 72, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 72px 72px, 72px 72px, 18px 18px, 18px 18px;
+}
+
+/* Hand-rubbed dark walnut puzzle board frame */
+.walnut-frame {
+  background: linear-gradient(155deg, #4f3829 0%, #37261c 50%, #241913 100%);
+  border: 2.5px solid #241811;
+  box-shadow:
+    0 20px 42px rgba(43, 29, 20, 0.34),
+    0 4px 10px rgba(43, 29, 20, 0.22),
+    0 1.5px 0 rgba(182, 141, 100, 0.35) inset,
+    0 -2px 0 rgba(16, 10, 7, 0.6) inset;
+}
+
+.brass-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  z-index: 15;
+  border-color: #d79b2d;
+  opacity: 0.92;
 }
 
 /* Compositor-only micro-animations */
@@ -70,9 +268,11 @@
 @keyframes endpointPulse {
   0%, 100% {
     transform: scale(1);
+    opacity: 0.9;
   }
   50% {
-    transform: scale(1.08);
+    transform: scale(1.1);
+    opacity: 0.55;
   }
 }
 
@@ -108,8 +308,17 @@
   100% { opacity: 0; transform: translate(var(--tx, 0px), var(--ty, -14px)) scale(0.25); }
 }
 
+@keyframes screenFadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
 .animate-pop-in {
   animation: popIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-screen-in {
+  animation: screenFadeIn 190ms ease-out forwards;
 }
 
 .animate-float-bob {
@@ -117,7 +326,9 @@
 }
 
 .animate-endpoint-pulse {
-  animation: endpointPulse 1.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: endpointPulse 1.5s ease-in-out infinite;
 }
 
 .animate-invalid-shake {
@@ -125,7 +336,7 @@
 }
 
 .animate-star-pop {
-  animation: starPop 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: starPop 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-pipe-flow {
@@ -151,8 +362,15 @@
   animation: sparkFly 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #2c7f9e;
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pop-in,
+  .animate-screen-in,
   .animate-float-bob,
   .animate-endpoint-pulse,
   .animate-invalid-shake,
@@ -166,6 +384,7 @@
 }
 
 .reduced-motion .animate-pop-in,
+.reduced-motion .animate-screen-in,
 .reduced-motion .animate-float-bob,
 .reduced-motion .animate-endpoint-pulse,
 .reduced-motion .animate-invalid-shake,
@@ -185,4 +404,3 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
-

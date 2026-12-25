@@ -292,11 +292,16 @@ export const FestivalsEventsModal: React.FC<FestivalsEventsModalProps> = ({
                             {formatShortCountdown(remaining)}
                           </span>
                         </div>
+                      ) : activeFest ? (
+                        <span className="block text-right text-[11px] font-semibold text-[#6e7781]">
+                          Busy
+                        </span>
                       ) : (
                         <button
-                          disabled={!canAfford || Boolean(activeFest)}
+                          disabled={!canAfford}
+                          title={!canAfford ? `Need ${fest.cost} coins` : `Host ${fest.name}`}
                           onClick={() => onStartFestival(fest.id)}
-                          className="flex min-h-[42px] items-center gap-1.5 rounded-xl border-b-2 border-[#b83826] bg-[#e85d4a] px-3.5 text-xs font-bold text-white transition-opacity hover:brightness-105 disabled:opacity-45"
+                          className="flex min-h-[42px] items-center gap-1.5 rounded-xl border-b-2 border-[#b83826] bg-[#e85d4a] px-3.5 text-xs font-bold text-white transition-all hover:brightness-105 active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Coins className="h-3.5 w-3.5" />
                           <span className="tabular-nums">{fest.cost}</span>

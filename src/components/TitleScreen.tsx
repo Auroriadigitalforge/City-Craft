@@ -56,9 +56,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       const t = (now - start) / 1000;
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const zoom = Math.max(0.62, Math.min(1.18, Math.min(w / 820, h / 600)));
+      const zoom = Math.max(0.46, Math.min(0.95, Math.min(w / 1020, h / 740)));
       const panX = stateRef.current.settings.reducedMotion ? 0 : Math.sin(t * 0.22) * 34;
-      const panY = stateRef.current.settings.reducedMotion ? 16 : 16 + Math.cos(t * 0.16) * 14;
+      const panY = stateRef.current.settings.reducedMotion ? 32 : 32 + Math.cos(t * 0.16) * 14;
 
       renderCityCanvas(ctx, w, h, {
         state: stateRef.current,

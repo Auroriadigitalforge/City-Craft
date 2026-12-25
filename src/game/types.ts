@@ -2,7 +2,7 @@ export type ScreenType = 'TITLE' | 'CITY' | 'PUZZLE_MAP' | 'PUZZLE';
 
 export type CharacterId = 'rowan' | 'pip' | 'mira';
 
-export type BuildingCategory = 'Buildings' | 'Luxury' | 'Roads' | 'Parks' | 'Decor';
+export type BuildingCategory = 'Buildings' | 'Factories' | 'Luxury' | 'Roads' | 'Parks' | 'Decor';
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -100,6 +100,46 @@ export interface TutorialState {
   cityDone: boolean;
   puzzleDone: boolean;
   skipped: boolean;
+}
+
+export interface DailyRewardDef {
+  day: number; // 1..7
+  label: string;
+  coins: number;
+  stars: number;
+  hints: number;
+}
+
+export interface DailyRewardState {
+  lastClaimDay: string | null; // YYYY-MM-DD in local time
+  streak: number; // 0..7 last claimed day slot
+  totalClaims: number;
+}
+
+export interface TownProblemOption {
+  id: string;
+  label: string;
+  detail: string;
+  isCorrect: boolean;
+  feedback: string;
+}
+
+export interface TownProblemDef {
+  id: string;
+  title: string;
+  location: string;
+  reporter: CharacterId;
+  description: string;
+  options: TownProblemOption[];
+  coinReward: number;
+  starReward: number;
+  hintReward: number;
+}
+
+export interface TownProblemsState {
+  currentIndex: number; // index into TOWN_PROBLEMS
+  solvedCount: number;
+  nextProblemAt: number; // epoch ms when the next problem arrives (0 or <= now means active)
 }
 
 export interface LandParcel {
@@ -204,6 +244,8 @@ export interface GameState {
   claimedEventWindow: string | null;
   totalCoinsCollected: number;
   tutorial: TutorialState;
+  dailyRewards: DailyRewardState;
+  townProblems: TownProblemsState;
 }
 
 export interface ToastMessage {

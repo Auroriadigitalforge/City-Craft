@@ -4,13 +4,18 @@ import { CityView } from './components/CityView';
 import { PuzzleMap } from './components/PuzzleMap';
 import { PuzzleBoard } from './components/PuzzleBoard';
 import { RecoveryModal, SettingsModal, StoryBeatModal } from './components/Modals';
+import { DailyRewardModal } from './components/DailyRewardModal';
+import { TownProblemModal } from './components/TownProblemModal';
 import {
   BUILDING_MAP,
+  DAILY_REWARDS,
   DEMOLISH_REFUND_RATE,
   FESTIVAL_MAP,
   LAND_PARCELS,
   MISSIONS,
   STORY_BEATS,
+  TOWN_PROBLEMS,
+  TOWN_PROBLEM_COOLDOWN_MS,
   getActiveTownEvent,
   getNextUpgradeCost,
   getTotalInvestedCost,
@@ -22,6 +27,7 @@ import {
   clearGameSave,
   consumeOneLife,
   createNewGameState,
+  getDailyRewardStatus,
   getMissionProgressValue,
   loadGameState,
   saveGameState,
@@ -53,11 +59,19 @@ export default function App() {
     initialRef.current.state.lastPlayedLevel || 1
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dailyModalOpen, setDailyModalOpen] = useState(false);
+  const [problemModalOpen, setProblemModalOpen] = useState(false);
+  const autoShownDailyRef = useRef(false);
   const [activeStoryBeat, setActiveStoryBeat] = useState<StoryBeat | null>(null);
   const [storyCtaRoute, setStoryCtaRoute] = useState<ScreenType | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [weather, setWeather] = useState<WeatherType>('blossoms');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const stateRef = useRef<GameState>(gameState);
+
+  useEffect(() => {
+    stateRef.current = gameState;
+  }, [gameState]);
 
   const toast = useCallback((text: string, tone: 'info' | 'success' | 'warn' = 'info') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -90,13 +104,31 @@ export default function App() {
     (updater: (prev: GameState) => GameState) => {
       setGameState((prev) => {
         const nextRaw = updater(prev);
+        if (nextRaw === prev) return prev;
         const stamped = { ...nextRaw, lastSavedAt: Date.now() };
+        stateRef.current = stamped;
         saveGameState(stamped);
         return stamped;
       });
     },
     []
   );
+
+  // Flush passive coin accrual & life regen timers cleanly when leaving/hiding tab
+  useEffect(() => {
+    const flush = () => {
+      saveGameState(stateRef.current);
+    };
+    const onVisibility = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Periodic 1s tick for passive coin accrual & 15-minute lives regeneration
   useEffect(() => {
@@ -105,7 +137,9 @@ export default function App() {
       setNowMs(now);
       setGameState((prev) => {
         const ticked = tickTimeSystems(prev, now);
-        return ticked.changed ? ticked.state : prev;
+        if (!ticked.changed) return prev;
+        stateRef.current = ticked.state;
+        return ticked.state;
       });
     }, 1000);
     return () => window.clearInterval(id);
@@ -176,6 +210,13 @@ export default function App() {
     }));
     setHasExistingSave(true);
     setScreen('CITY');
+    if (!autoShownDailyRef.current) {
+      const status = getDailyRewardStatus(stateRef.current.dailyRewards, Date.now());
+      if (status.canClaim) {
+        autoShownDailyRef.current = true;
+        window.setTimeout(() => setDailyModalOpen(true), 240);
+      }
+    }
   };
 
   const handleOpenPuzzleMap = () => {
@@ -206,21 +247,24 @@ export default function App() {
   const handlePuzzleComplete = useCallback(
     (levelId: number, stars: number, moves: number, bonusCoins = 0) => {
       const level = PUZZLE_LEVELS.find((l) => l.id === levelId)!;
-      const prevProg = gameState.levelProgress[levelId];
-      const isFirstTime = !prevProg?.firstClaimed;
-      const prevBest = prevProg?.bestStars ?? 0;
+      const snapProg = stateRef.current.levelProgress[levelId];
+      const isFirstTime = !snapProg?.firstClaimed;
+      const prevBest = snapProg?.bestStars ?? 0;
       const gainedStars = Math.max(0, stars - prevBest);
       const earnedCoins = isFirstTime ? level.firstTimeCoins : level.replayBonusCoins;
 
       commitState((prev) => {
         const curProg = prev.levelProgress[levelId];
+        const firstRun = !curProg?.firstClaimed;
+        const coinsAward = firstRun ? level.firstTimeCoins : level.replayBonusCoins;
+        const starGain = Math.max(0, stars - (curProg?.bestStars ?? 0));
         const nextBestStars = Math.max(curProg?.bestStars ?? 0, stars);
         const nextBestMoves =
           curProg?.bestMoves !== undefined ? Math.min(curProg.bestMoves, moves) : moves;
         return {
           ...prev,
-          coins: prev.coins + earnedCoins + bonusCoins,
-          stars: prev.stars + gainedStars,
+          coins: prev.coins + coinsAward + Math.max(0, bonusCoins),
+          stars: prev.stars + starGain,
           lastPlayedLevel: Math.min(PUZZLE_LEVELS.length, levelId + 1),
           levelProgress: {
             ...prev.levelProgress,
@@ -236,28 +280,39 @@ export default function App() {
 
       return { earnedCoins, gainedStars, isFirstTime };
     },
-    [commitState, gameState.levelProgress]
+    [commitState]
   );
 
   const handleConsumeHint = useCallback(() => {
-    if (gameState.hints <= 0) return false;
-    commitState((prev) => ({ ...prev, hints: Math.max(0, prev.hints - 1) }));
+    if (stateRef.current.hints <= 0) return false;
+    commitState((prev) => {
+      if (prev.hints <= 0) return prev;
+      return { ...prev, hints: prev.hints - 1 };
+    });
     return true;
-  }, [commitState, gameState.hints]);
+  }, [commitState]);
 
   const handleConsumeLife = useCallback(() => {
-    if (gameState.lives.current <= 0) return false;
-    commitState((prev) => consumeOneLife(prev, Date.now()));
+    if (stateRef.current.lives.current <= 0) return false;
+    commitState((prev) => {
+      if (prev.lives.current <= 0) return prev;
+      return consumeOneLife(prev, Date.now());
+    });
     return true;
-  }, [commitState, gameState.lives.current]);
+  }, [commitState]);
 
   const handleClaimChapterBonus = (chapterId: number) => {
-    if (gameState.claimedChapterHints.includes(chapterId)) return;
-    commitState((prev) => ({
-      ...prev,
-      hints: prev.hints + 2,
-      claimedChapterHints: [...prev.claimedChapterHints, chapterId],
-    }));
+    if (stateRef.current.claimedChapterHints.includes(chapterId)) return;
+    const chLevels = PUZZLE_LEVELS.filter((l) => l.chapter === chapterId);
+    if (!chLevels.every((l) => stateRef.current.levelProgress[l.id]?.completed)) return;
+    commitState((prev) => {
+      if (prev.claimedChapterHints.includes(chapterId)) return prev;
+      return {
+        ...prev,
+        hints: prev.hints + 2,
+        claimedChapterHints: [...prev.claimedChapterHints, chapterId],
+      };
+    });
     audio.hint();
     toast(`Chapter ${chapterId} complete! Earned +2 Hints.`, 'success');
   };
@@ -287,9 +342,13 @@ export default function App() {
   const handlePlaceBuilding = useCallback(
     (defId: string, gx: number, gy: number, rotation: Rotation) => {
       const def = BUILDING_MAP[defId];
-      if (!def || gameState.coins < def.cost) return false;
+      if (!def || stateRef.current.coins < def.cost) return false;
+      const check = validatePlacement(stateRef.current, defId, gx, gy, rotation);
+      if (!check.valid) return false;
       const now = Date.now();
       commitState((prev) => {
+        if (prev.coins < def.cost) return prev;
+        if (!validatePlacement(prev, defId, gx, gy, rotation).valid) return prev;
         if (def.category === 'Roads') {
           const roadStyle =
             def.id === 'road_garden'
@@ -326,19 +385,26 @@ export default function App() {
       });
       return true;
     },
-    [applyDistrictCheck, commitState, gameState.coins]
+    [applyDistrictCheck, commitState]
   );
 
   const handleMoveBuilding = useCallback(
     (instanceId: string, gx: number, gy: number, rotation: Rotation) => {
-      commitState((prev) => ({
-        ...prev,
-        buildings: prev.buildings.map((b) =>
-          b.instanceId === instanceId
-            ? { ...b, gx, gy, rotation, placedAt: Date.now() }
-            : b
-        ),
-      }));
+      commitState((prev) => {
+        const target = prev.buildings.find((b) => b.instanceId === instanceId);
+        if (!target) return prev;
+        if (!validatePlacement(prev, target.defId, gx, gy, rotation, instanceId).valid) {
+          return prev;
+        }
+        return {
+          ...prev,
+          buildings: prev.buildings.map((b) =>
+            b.instanceId === instanceId
+              ? { ...b, gx, gy, rotation, placedAt: Date.now() }
+              : b
+          ),
+        };
+      });
       return true;
     },
     [commitState]
@@ -346,14 +412,15 @@ export default function App() {
 
   const handleRotateBuilding = useCallback(
     (instanceId: string) => {
-      const target = gameState.buildings.find((b) => b.instanceId === instanceId);
+      const snap = stateRef.current;
+      const target = snap.buildings.find((b) => b.instanceId === instanceId);
       if (!target) return false;
       const def = BUILDING_MAP[target.defId];
       if (!def || !def.canRotate) return false;
 
       const nextRot = ((target.rotation + 90) % 360) as Rotation;
       const check = validatePlacement(
-        gameState,
+        snap,
         target.defId,
         target.gx,
         target.gy,
@@ -366,31 +433,46 @@ export default function App() {
         return false;
       }
 
-      commitState((prev) => ({
-        ...prev,
-        buildings: prev.buildings.map((b) =>
-          b.instanceId === instanceId
-            ? { ...b, rotation: nextRot, placedAt: Date.now() }
-            : b
-        ),
-      }));
+      commitState((prev) => {
+        const cur = prev.buildings.find((b) => b.instanceId === instanceId);
+        if (!cur) return prev;
+        const r = ((cur.rotation + 90) % 360) as Rotation;
+        if (!validatePlacement(prev, cur.defId, cur.gx, cur.gy, r, instanceId).valid) {
+          return prev;
+        }
+        return {
+          ...prev,
+          buildings: prev.buildings.map((b) =>
+            b.instanceId === instanceId
+              ? { ...b, rotation: r, placedAt: Date.now() }
+              : b
+          ),
+        };
+      });
       return true;
     },
-    [commitState, gameState, toast]
+    [commitState, toast]
   );
 
   const handleUpgradeBuilding = useCallback(
     (instanceId: string) => {
-      const target = gameState.buildings.find((b) => b.instanceId === instanceId);
+      const snap = stateRef.current;
+      const target = snap.buildings.find((b) => b.instanceId === instanceId);
       if (!target) return false;
       const def = BUILDING_MAP[target.defId];
       if (!def) return false;
       const cost = getNextUpgradeCost(def, target.level);
-      if (cost === null || gameState.coins < cost) return false;
+      if (cost === null || snap.coins < cost) return false;
       commitState((prev) => {
+        const cur = prev.buildings.find((b) => b.instanceId === instanceId);
+        if (!cur) return prev;
+        const curDef = BUILDING_MAP[cur.defId];
+        if (!curDef) return prev;
+        const curCost = getNextUpgradeCost(curDef, cur.level);
+        if (curCost === null || prev.coins < curCost) return prev;
         const updated: GameState = {
           ...prev,
-          coins: prev.coins - cost,
+          coins: prev.coins - curCost,
           buildings: prev.buildings.map((b) =>
             b.instanceId === instanceId
               ? { ...b, level: b.level + 1, placedAt: Date.now() }
@@ -402,84 +484,134 @@ export default function App() {
       toast(`${def.name} upgraded to Tier ${target.level + 1}!`, 'success');
       return true;
     },
-    [applyDistrictCheck, commitState, gameState.buildings, gameState.coins, toast]
+    [applyDistrictCheck, commitState, toast]
   );
 
   const handleCollectBuilding = useCallback(
     (instanceId: string) => {
-      const target = gameState.buildings.find((b) => b.instanceId === instanceId);
+      const target = stateRef.current.buildings.find((b) => b.instanceId === instanceId);
       if (!target || target.storedCoins <= 0) return 0;
       const amount = target.storedCoins;
-      commitState((prev) => ({
-        ...prev,
-        coins: prev.coins + amount,
-        totalCoinsCollected: prev.totalCoinsCollected + amount,
-        buildings: prev.buildings.map((b) =>
-          b.instanceId === instanceId
-            ? { ...b, storedCoins: 0, lastUpdatedAt: Date.now() }
-            : b
-        ),
-      }));
+      commitState((prev) => {
+        const cur = prev.buildings.find((b) => b.instanceId === instanceId);
+        if (!cur || cur.storedCoins <= 0) return prev;
+        const actual = cur.storedCoins;
+        return {
+          ...prev,
+          coins: prev.coins + actual,
+          totalCoinsCollected: prev.totalCoinsCollected + actual,
+          buildings: prev.buildings.map((b) =>
+            b.instanceId === instanceId
+              ? { ...b, storedCoins: 0, lastUpdatedAt: Date.now() }
+              : b
+          ),
+        };
+      });
       return amount;
     },
-    [commitState, gameState.buildings]
+    [commitState]
   );
 
   const handleCollectAll = useCallback(() => {
     let total = 0;
-    for (const b of gameState.buildings) {
+    for (const b of stateRef.current.buildings) {
       if (b.storedCoins >= 5) total += b.storedCoins;
     }
     if (total <= 0) return 0;
-    commitState((prev) => ({
-      ...prev,
-      coins: prev.coins + total,
-      totalCoinsCollected: prev.totalCoinsCollected + total,
-      buildings: prev.buildings.map((b) =>
-        b.storedCoins >= 5 ? { ...b, storedCoins: 0, lastUpdatedAt: Date.now() } : b
-      ),
-    }));
+    commitState((prev) => {
+      let sum = 0;
+      for (const b of prev.buildings) {
+        if (b.storedCoins >= 5) sum += b.storedCoins;
+      }
+      if (sum <= 0) return prev;
+      return {
+        ...prev,
+        coins: prev.coins + sum,
+        totalCoinsCollected: prev.totalCoinsCollected + sum,
+        buildings: prev.buildings.map((b) =>
+          b.storedCoins >= 5 ? { ...b, storedCoins: 0, lastUpdatedAt: Date.now() } : b
+        ),
+      };
+    });
     toast(`Collected ${total} coins from town!`, 'success');
     return total;
-  }, [commitState, gameState.buildings, toast]);
+  }, [commitState, toast]);
 
   const handleDemolishBuilding = useCallback(
     (instanceId: string) => {
-      const target = gameState.buildings.find((b) => b.instanceId === instanceId);
+      const target = stateRef.current.buildings.find((b) => b.instanceId === instanceId);
       if (!target) return 0;
       const def = BUILDING_MAP[target.defId];
       const refund = def
         ? Math.round(getTotalInvestedCost(def, target.level) * DEMOLISH_REFUND_RATE)
         : 0;
-      commitState((prev) => ({
-        ...prev,
-        coins: prev.coins + refund,
-        buildings: prev.buildings.filter((b) => b.instanceId !== instanceId),
-      }));
+      commitState((prev) => {
+        const cur = prev.buildings.find((b) => b.instanceId === instanceId);
+        if (!cur) return prev;
+        const curDef = BUILDING_MAP[cur.defId];
+        const curRefund = curDef
+          ? Math.round(getTotalInvestedCost(curDef, cur.level) * DEMOLISH_REFUND_RATE)
+          : 0;
+        return {
+          ...prev,
+          coins: prev.coins + curRefund,
+          buildings: prev.buildings.filter((b) => b.instanceId !== instanceId),
+        };
+      });
       toast(`Removed ${def?.name ?? 'building'} (+${refund}¢ refund).`, 'info');
       return refund;
     },
-    [commitState, gameState.buildings, toast]
+    [commitState, toast]
+  );
+
+  const handleDemolishRoad = useCallback(
+    (gx: number, gy: number) => {
+      const target = stateRef.current.roads.find((r) => r.gx === gx && r.gy === gy);
+      if (!target) return 0;
+      const defId =
+        target.style === 'garden'
+          ? 'road_garden'
+          : target.style === 'bridge'
+            ? 'road_bridge'
+            : 'road_cobble';
+      const def = BUILDING_MAP[defId];
+      const refund = def ? Math.round(def.cost * DEMOLISH_REFUND_RATE) : 0;
+      commitState((prev) => {
+        if (!prev.roads.some((r) => r.gx === gx && r.gy === gy)) return prev;
+        return {
+          ...prev,
+          coins: prev.coins + refund,
+          roads: prev.roads.filter((r) => !(r.gx === gx && r.gy === gy)),
+        };
+      });
+      toast(`Removed ${def?.name ?? 'road'} (+${refund}¢ refund).`, 'info');
+      return refund;
+    },
+    [commitState, toast]
   );
 
   const handleUnlockParcel = useCallback(
     (parcelId: string) => {
       const parcel = LAND_PARCELS.find((p) => p.id === parcelId);
       if (!parcel) return false;
-      if (gameState.unlockedParcels.includes(parcelId)) return false;
-      if (gameState.stars < parcel.starCost) {
+      const snap = stateRef.current;
+      if (snap.unlockedParcels.includes(parcelId)) return false;
+      if (snap.stars < parcel.starCost) {
         toast(`Need ${parcel.starCost} Stars to unlock ${parcel.name}.`, 'warn');
         return false;
       }
-      commitState((prev) => ({
-        ...prev,
-        stars: prev.stars - parcel.starCost,
-        unlockedParcels: [...prev.unlockedParcels, parcelId],
-      }));
+      commitState((prev) => {
+        if (prev.unlockedParcels.includes(parcelId) || prev.stars < parcel.starCost) return prev;
+        return {
+          ...prev,
+          stars: prev.stars - parcel.starCost,
+          unlockedParcels: [...prev.unlockedParcels, parcelId],
+        };
+      });
       toast(`Expanded into ${parcel.name}!`, 'success');
       return true;
     },
-    [commitState, gameState.stars, gameState.unlockedParcels, toast]
+    [commitState, toast]
   );
 
   const handleUpdateSettings = (next: Partial<GameSettings>) => {
@@ -512,22 +644,27 @@ export default function App() {
     (missionId: string) => {
       const mission = MISSIONS.find((m) => m.id === missionId);
       if (!mission) return;
-      if (gameState.claimedMissions.includes(missionId)) return;
-      if (getMissionProgressValue(gameState, missionId) < mission.target) return;
-      commitState((prev) => ({
-        ...prev,
-        coins: prev.coins + mission.coinReward,
-        stars: prev.stars + mission.starReward,
-        hints: prev.hints + mission.hintReward,
-        claimedMissions: [...prev.claimedMissions, missionId],
-      }));
+      const snap = stateRef.current;
+      if (snap.claimedMissions.includes(missionId)) return;
+      if (getMissionProgressValue(snap, missionId) < mission.target) return;
+      commitState((prev) => {
+        if (prev.claimedMissions.includes(missionId)) return prev;
+        if (getMissionProgressValue(prev, missionId) < mission.target) return prev;
+        return {
+          ...prev,
+          coins: prev.coins + mission.coinReward,
+          stars: prev.stars + mission.starReward,
+          hints: prev.hints + mission.hintReward,
+          claimedMissions: [...prev.claimedMissions, missionId],
+        };
+      });
       audio.districtUnlock();
       toast(
         `Mission complete! +${mission.coinReward}¢${mission.starReward > 0 ? ` · +${mission.starReward}★` : ''}${mission.hintReward > 0 ? ` · +${mission.hintReward} Hint` : ''}`,
         'success'
       );
     },
-    [commitState, gameState, toast]
+    [commitState, toast]
   );
 
   const handleStartFestival = useCallback(
@@ -535,45 +672,137 @@ export default function App() {
       const def = FESTIVAL_MAP[festivalId];
       if (!def) return;
       const now = Date.now();
-      if (gameState.activeFestival && now < gameState.activeFestival.endsAt) {
+      const snap = stateRef.current;
+      if (snap.activeFestival && now < snap.activeFestival.endsAt) {
         toast('A festival is already lighting up Harborleaf!', 'info');
         return;
       }
-      if (gameState.coins < def.cost) {
+      if (snap.coins < def.cost) {
         toast(`Need ${def.cost} coins to host ${def.name}.`, 'warn');
         audio.invalid();
         return;
       }
-      commitState((prev) => ({
-        ...prev,
-        coins: prev.coins - def.cost,
-        festivalsHosted: prev.festivalsHosted + 1,
-        activeFestival: {
-          id: festivalId,
-          startedAt: now,
-          endsAt: now + def.durationMs,
-        },
-      }));
+      commitState((prev) => {
+        if (prev.activeFestival && now < prev.activeFestival.endsAt) return prev;
+        if (prev.coins < def.cost) return prev;
+        return {
+          ...prev,
+          coins: prev.coins - def.cost,
+          festivalsHosted: prev.festivalsHosted + 1,
+          activeFestival: {
+            id: festivalId,
+            startedAt: now,
+            endsAt: now + def.durationMs,
+          },
+        };
+      });
       if (festivalId === 'sakura_lantern') setWeather('blossoms');
       audio.districtUnlock();
       toast(`${def.name} started! Enjoy +${Math.round((def.coinMultiplier - 1) * 100)}% coin income.`, 'success');
     },
-    [commitState, gameState.activeFestival, gameState.coins, toast]
+    [commitState, toast]
   );
 
   const handleClaimEventGift = useCallback(() => {
     const { event, windowKey } = getActiveTownEvent(Date.now());
-    if (gameState.claimedEventWindow === windowKey) return;
-    commitState((prev) => ({
-      ...prev,
-      coins: prev.coins + event.coinGift,
-      hints: prev.hints + event.hintGift,
-      claimedEventWindow: windowKey,
-    }));
+    if (stateRef.current.claimedEventWindow === windowKey) return;
+    commitState((prev) => {
+      if (prev.claimedEventWindow === windowKey) return prev;
+      return {
+        ...prev,
+        coins: prev.coins + event.coinGift,
+        hints: prev.hints + event.hintGift,
+        claimedEventWindow: windowKey,
+      };
+    });
     setWeather(event.weatherHint);
     audio.coinCollect();
     toast(`Event gift claimed: ${event.bonusLabel}!`, 'success');
-  }, [commitState, gameState.claimedEventWindow, toast]);
+  }, [commitState, toast]);
+
+  const handleClaimDailyReward = useCallback(() => {
+    const now = Date.now();
+    const snapStatus = getDailyRewardStatus(stateRef.current.dailyRewards, now);
+    if (!snapStatus.canClaim) return;
+    const reward = DAILY_REWARDS[snapStatus.targetDay - 1] ?? DAILY_REWARDS[0];
+    commitState((prev) => {
+      const curStatus = getDailyRewardStatus(prev.dailyRewards, now);
+      if (!curStatus.canClaim) return prev;
+      const curReward = DAILY_REWARDS[curStatus.targetDay - 1] ?? DAILY_REWARDS[0];
+      return {
+        ...prev,
+        coins: prev.coins + curReward.coins,
+        stars: prev.stars + curReward.stars,
+        hints: prev.hints + curReward.hints,
+        dailyRewards: {
+          lastClaimDay: curStatus.todayKey,
+          streak: curStatus.targetDay,
+          totalClaims: prev.dailyRewards.totalClaims + 1,
+        },
+      };
+    });
+    audio.districtUnlock();
+    const parts = [`+${reward.coins}¢`];
+    if (reward.stars > 0) parts.push(`+${reward.stars}★`);
+    if (reward.hints > 0) parts.push(`+${reward.hints} Hint${reward.hints === 1 ? '' : 's'}`);
+    toast(`Day ${reward.day} reward claimed: ${parts.join(' · ')}!`, 'success');
+  }, [commitState, toast]);
+
+  const handleSolveTownProblem = useCallback(
+    (problemId: string, optionId: string): boolean => {
+      const now = Date.now();
+      const snap = stateRef.current.townProblems;
+      if (now < snap.nextProblemAt) return false;
+      const safeIdx =
+        ((snap.currentIndex % TOWN_PROBLEMS.length) + TOWN_PROBLEMS.length) % TOWN_PROBLEMS.length;
+      const problem = TOWN_PROBLEMS[safeIdx];
+      if (!problem || problem.id !== problemId) return false;
+      const option = problem.options.find((o) => o.id === optionId);
+      if (!option || !option.isCorrect) return false;
+
+      // Immediately advance ref to guard against rapid double-clicks before React flushes
+      stateRef.current = {
+        ...stateRef.current,
+        townProblems: {
+          currentIndex: (safeIdx + 1) % TOWN_PROBLEMS.length,
+          solvedCount: snap.solvedCount + 1,
+          nextProblemAt: now + TOWN_PROBLEM_COOLDOWN_MS,
+        },
+      };
+
+      commitState((prev) => {
+        const cur = prev.townProblems;
+        if (now < cur.nextProblemAt) return prev;
+        const curIdx =
+          ((cur.currentIndex % TOWN_PROBLEMS.length) + TOWN_PROBLEMS.length) % TOWN_PROBLEMS.length;
+        const curProblem = TOWN_PROBLEMS[curIdx];
+        if (!curProblem || curProblem.id !== problemId) return prev;
+        const curOpt = curProblem.options.find((o) => o.id === optionId);
+        if (!curOpt || !curOpt.isCorrect) return prev;
+        return {
+          ...prev,
+          coins: prev.coins + curProblem.coinReward,
+          stars: prev.stars + curProblem.starReward,
+          hints: prev.hints + curProblem.hintReward,
+          townProblems: {
+            currentIndex: (curIdx + 1) % TOWN_PROBLEMS.length,
+            solvedCount: cur.solvedCount + 1,
+            nextProblemAt: now + TOWN_PROBLEM_COOLDOWN_MS,
+          },
+        };
+      });
+
+      audio.districtUnlock();
+      const parts = [`+${problem.coinReward}¢`];
+      if (problem.starReward > 0) parts.push(`+${problem.starReward}★`);
+      if (problem.hintReward > 0) {
+        parts.push(`+${problem.hintReward} Hint${problem.hintReward === 1 ? '' : 's'}`);
+      }
+      toast(`Solved "${problem.title}"! ${parts.join(' · ')}`, 'success');
+      return true;
+    },
+    [commitState, toast]
+  );
 
   const handleAdvanceCityTutorial = useCallback(() => {
     commitState((prev) => {
@@ -622,6 +851,9 @@ export default function App() {
     setHasExistingSave(false);
     setActiveLevelId(1);
     setSettingsOpen(false);
+    setDailyModalOpen(false);
+    setProblemModalOpen(false);
+    autoShownDailyRef.current = false;
     setScreen('TITLE');
     toast('Town progress reset.', 'info');
   };
@@ -646,77 +878,84 @@ export default function App() {
         gameState.settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
-      {screen === 'TITLE' && (
-        <TitleScreen
-          state={gameState}
-          hasExistingSave={hasExistingSave}
-          weather={weather}
-          onStartCity={handleStartCity}
-          onOpenPuzzleMap={handleOpenPuzzleMap}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onToggleMute={handleToggleMute}
-        />
-      )}
+      <div key={screen} className="animate-screen-in h-full w-full">
+        {screen === 'TITLE' && (
+          <TitleScreen
+            state={gameState}
+            hasExistingSave={hasExistingSave}
+            weather={weather}
+            onStartCity={handleStartCity}
+            onOpenPuzzleMap={handleOpenPuzzleMap}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onToggleMute={handleToggleMute}
+          />
+        )}
 
-      {screen === 'CITY' && (
-        <CityView
-          state={gameState}
-          nowMs={nowMs}
-          weather={weather}
-          onPlaceBuilding={handlePlaceBuilding}
-          onMoveBuilding={handleMoveBuilding}
-          onRotateBuilding={handleRotateBuilding}
-          onUpgradeBuilding={handleUpgradeBuilding}
-          onCollectBuilding={handleCollectBuilding}
-          onCollectAll={handleCollectAll}
-          onDemolishBuilding={handleDemolishBuilding}
-          onUnlockParcel={handleUnlockParcel}
-          onClaimMission={handleClaimMission}
-          onStartFestival={handleStartFestival}
-          onClaimEventGift={handleClaimEventGift}
-          onAdvanceCityTutorial={handleAdvanceCityTutorial}
-          onSkipCityTutorial={handleSkipCityTutorial}
-          onReplayTutorial={handleReplayTutorial}
-          onOpenPuzzleMap={handleOpenPuzzleMap}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onToggleMute={handleToggleMute}
-          onCycleWeather={handleCycleWeather}
-          onReturnTitle={() => setScreen('TITLE')}
-          onToast={toast}
-        />
-      )}
+        {screen === 'CITY' && (
+          <CityView
+            state={gameState}
+            nowMs={nowMs}
+            weather={weather}
+            onPlaceBuilding={handlePlaceBuilding}
+            onMoveBuilding={handleMoveBuilding}
+            onRotateBuilding={handleRotateBuilding}
+            onUpgradeBuilding={handleUpgradeBuilding}
+            onCollectBuilding={handleCollectBuilding}
+            onCollectAll={handleCollectAll}
+            onDemolishBuilding={handleDemolishBuilding}
+            onDemolishRoad={handleDemolishRoad}
+            onUnlockParcel={handleUnlockParcel}
+            onClaimMission={handleClaimMission}
+            onStartFestival={handleStartFestival}
+            onClaimEventGift={handleClaimEventGift}
+            onAdvanceCityTutorial={handleAdvanceCityTutorial}
+            onSkipCityTutorial={handleSkipCityTutorial}
+            onReplayTutorial={handleReplayTutorial}
+            onOpenPuzzleMap={handleOpenPuzzleMap}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenDailyRewards={() => setDailyModalOpen(true)}
+            hasDailyReward={getDailyRewardStatus(gameState.dailyRewards, nowMs).canClaim}
+            onOpenTownProblems={() => setProblemModalOpen(true)}
+            hasTownProblem={nowMs >= gameState.townProblems.nextProblemAt}
+            onToggleMute={handleToggleMute}
+            onCycleWeather={handleCycleWeather}
+            onReturnTitle={() => setScreen('TITLE')}
+            onToast={toast}
+          />
+        )}
 
-      {screen === 'PUZZLE_MAP' && (
-        <PuzzleMap
-          state={gameState}
-          nowMs={nowMs}
-          onSelectLevel={handleSelectLevel}
-          onBackToCity={enterCityFromPuzzle}
-          onClaimChapterBonus={handleClaimChapterBonus}
-        />
-      )}
+        {screen === 'PUZZLE_MAP' && (
+          <PuzzleMap
+            state={gameState}
+            nowMs={nowMs}
+            onSelectLevel={handleSelectLevel}
+            onBackToCity={enterCityFromPuzzle}
+            onClaimChapterBonus={handleClaimChapterBonus}
+          />
+        )}
 
-      {screen === 'PUZZLE' && (
-        <PuzzleBoard
-          level={activeLevel}
-          state={gameState}
-          nowMs={nowMs}
-          hasNextLevel={hasNextLevel}
-          onComplete={handlePuzzleComplete}
-          onConsumeHint={handleConsumeHint}
-          onConsumeLife={handleConsumeLife}
-          onDismissPuzzleTutorial={handleDismissPuzzleTutorial}
-          onExitToMap={() => setScreen('PUZZLE_MAP')}
-          onExitToCity={enterCityFromPuzzle}
-          onNextLevel={() => {
-            if (hasNextLevel) {
-              setActiveLevelId(activeLevel.id + 1);
-            }
-          }}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onToast={toast}
-        />
-      )}
+        {screen === 'PUZZLE' && (
+          <PuzzleBoard
+            level={activeLevel}
+            state={gameState}
+            nowMs={nowMs}
+            hasNextLevel={hasNextLevel}
+            onComplete={handlePuzzleComplete}
+            onConsumeHint={handleConsumeHint}
+            onConsumeLife={handleConsumeLife}
+            onDismissPuzzleTutorial={handleDismissPuzzleTutorial}
+            onExitToMap={() => setScreen('PUZZLE_MAP')}
+            onExitToCity={enterCityFromPuzzle}
+            onNextLevel={() => {
+              if (hasNextLevel) {
+                setActiveLevelId(activeLevel.id + 1);
+              }
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onToast={toast}
+          />
+        )}
+      </div>
 
       {/* Contextual Story Guide Overlay (Mayor Rowan, Pip, Mira) */}
       {activeStoryBeat && (
@@ -732,6 +971,26 @@ export default function App() {
           onResetSave={handleResetSave}
           onReplayTutorial={handleReplayTutorial}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {/* Daily Reward Calendar Modal */}
+      {dailyModalOpen && (
+        <DailyRewardModal
+          dailyRewards={gameState.dailyRewards}
+          nowMs={nowMs}
+          onClaim={handleClaimDailyReward}
+          onClose={() => setDailyModalOpen(false)}
+        />
+      )}
+
+      {/* Everyday Town Problem Modal */}
+      {problemModalOpen && (
+        <TownProblemModal
+          townProblems={gameState.townProblems}
+          nowMs={nowMs}
+          onSolve={handleSolveTownProblem}
+          onClose={() => setProblemModalOpen(false)}
         />
       )}
 

@@ -149,10 +149,18 @@ export function getPuzzleStats(
   };
 }
 
-export function calculateStars(level: PuzzleLevelDef, moves: number): number {
-  if (moves <= level.threeStarMaxMoves) return 3;
-  if (moves <= level.twoStarMaxMoves) return 2;
-  return 1;
+export function calculateStars(
+  level: PuzzleLevelDef,
+  moves: number,
+  usedHint = false
+): number {
+  const baseStars =
+    moves <= level.threeStarMaxMoves
+      ? 3
+      : moves <= level.twoStarMaxMoves
+        ? 2
+        : 1;
+  return usedHint ? Math.min(2, baseStars) : baseStars;
 }
 
 export function beginStroke(
