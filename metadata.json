@@ -1,0 +1,6 @@
+{
+  "name": "CityCraft Puzzle",
+  "description": "Connect colours in full-coverage logic puzzles to earn stars and coins, then build, upgrade, and expand your sunlit isometric town.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
